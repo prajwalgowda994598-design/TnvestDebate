@@ -297,33 +297,55 @@ class TestWorkflow:
         """
         Run the full graph with all LLM calls mocked.
         Verify state flows correctly through every node.
+        Phase 1: includes FundamentalsAnalyst, NewsAnalyst, SentimentAnalyst,
+        ChartReader, Analyst-merge, then debate pipeline.
         """
-        brief = _mock_brief()
-        bull_first = _mock_argument()
-        bear_first = _mock_argument()
+        from app.graph.state import FundamentalsBrief, NewsBrief, SentimentBrief
+
+        fund_brief = FundamentalsBrief(
+            positives=["Revenue growing 20% YoY (E1)"],
+            risks=["High debt (E2)"],
+            notable_numbers=["P/E 39 (E3)"],
+            data_gaps=[],
+        )
+        news_brief = NewsBrief(
+            recent_developments=["New product launch (E4)"],
+            sentiment_signals=["Positive tone (E4)"],
+            filing_highlights=[],
+            data_gaps=["No 10-K available"],
+        )
+        sent_brief = SentimentBrief(
+            overall_tone="positive",
+            key_themes=["Growth (E4)"],
+            risk_flags=[],
+            data_note="Based on 1 headline. No social-media data.",
+        )
+        merged_brief = _mock_brief()
+        bull_first    = _mock_argument()
+        bear_first    = _mock_argument()
         bull_rebuttal = _mock_argument(rebuttal="Bears overstate (E1)")
         bear_rebuttal = _mock_argument(rebuttal="Bulls understate (E2)")
-        verdict = _mock_verdict()
+        verdict       = _mock_verdict()
 
-        # Map agent module → (brief_or_argument, None).
-        # Use a list + pop(0) so extra calls (e.g. a Judge retry triggered by
-        # the fact-check gate) safely return the last item instead of raising
-        # StopIteration.
-        call_structured_queue = [
-            (brief, None),         # Analyst
+        # Per-module queues so each module's call_structured drains its own list
+        fund_queue  = [(fund_brief, None)]
+        news_queue  = [(news_brief, None)]
+        sent_queue  = [(sent_brief, None)]
+        merge_queue = [(merged_brief, None)]
+        opt_queue   = [
             (bull_first, None),    # Optimist first pass
-            (bear_first, None),    # Skeptic first pass
             (bull_rebuttal, None), # Optimist rebuttal
-            (bear_rebuttal, None), # Skeptic rebuttal
-            (verdict, None),       # Judge (and any retries)
         ]
+        skep_queue  = [
+            (bear_first, None),    # Skeptic first pass
+            (bear_rebuttal, None), # Skeptic rebuttal
+        ]
+        judge_queue = [(verdict, None)]
 
-        def mock_call_structured(*args, **kwargs):
-            if call_structured_queue:
-                return call_structured_queue.pop(0)
-            return (verdict, None)  # safe fallback for unexpected extra calls
+        def _make_drain(q, fallback):
+            def _fn(*a, **kw): return q.pop(0) if q else fallback
+            return _fn
 
-        # Mock yfinance, feedparser, requests so no network calls happen
         import pandas as pd
         from datetime import timedelta
 
@@ -339,33 +361,38 @@ class TestWorkflow:
         mock_ticker.info = {"trailingPE": 28.5, "currency": "USD"}
 
         from types import SimpleNamespace
-        mock_feed = SimpleNamespace(
-            entries=[],
-            bozo=False,
-            bozo_exception=None,
-        )
+        mock_feed = SimpleNamespace(entries=[], bozo=False, bozo_exception=None)
 
         from app.graph.workflow import debate_graph
 
         with patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker), \
              patch("app.tools.news.feedparser.parse", return_value=mock_feed), \
              patch("app.tools.edgar.requests.get", side_effect=Exception("skip")), \
-             patch("app.agents.analyst.reasoning_client", MagicMock()), \
-             patch("app.agents.chart_reader.fast_client", None), \
-             patch("app.agents.researcher.fast_client", None), \
-             patch("app.agents.optimist.reasoning_client", MagicMock()), \
-             patch("app.agents.skeptic.reasoning_client", MagicMock()), \
-             patch("app.agents.judge.reasoning_client", MagicMock()), \
-             patch("app.agents.analyst.call_structured", side_effect=mock_call_structured), \
-             patch("app.agents.optimist.call_structured", side_effect=mock_call_structured), \
-             patch("app.agents.skeptic.call_structured", side_effect=mock_call_structured), \
-             patch("app.agents.judge.call_structured", side_effect=mock_call_structured):
+             patch("app.agents.researcher.fast_client",          None), \
+             patch("app.agents.chart_reader.fast_client",        None), \
+             patch("app.agents.fundamentals.reasoning_client",   MagicMock()), \
+             patch("app.agents.news_analyst.reasoning_client",   MagicMock()), \
+             patch("app.agents.sentiment.fast_client",           MagicMock()), \
+             patch("app.agents.analyst.reasoning_client",        MagicMock()), \
+             patch("app.agents.optimist.reasoning_client",       MagicMock()), \
+             patch("app.agents.skeptic.reasoning_client",        MagicMock()), \
+             patch("app.agents.judge.reasoning_client",          MagicMock()), \
+             patch("app.agents.fundamentals.call_structured",    side_effect=_make_drain(fund_queue,  (fund_brief, None))), \
+             patch("app.agents.news_analyst.call_structured",    side_effect=_make_drain(news_queue,  (news_brief, None))), \
+             patch("app.agents.sentiment.call_structured",       side_effect=_make_drain(sent_queue,  (sent_brief, None))), \
+             patch("app.agents.analyst.call_structured",         side_effect=_make_drain(merge_queue, (merged_brief, None))), \
+             patch("app.agents.optimist.call_structured",        side_effect=_make_drain(opt_queue,   (bull_rebuttal, None))), \
+             patch("app.agents.skeptic.call_structured",         side_effect=_make_drain(skep_queue,  (bear_rebuttal, None))), \
+             patch("app.agents.judge.call_structured",           side_effect=_make_drain(judge_queue, (verdict, None))):
 
             result = debate_graph.invoke(GraphState(ticker="TEST"))
 
         final = GraphState(**result) if isinstance(result, dict) else result
 
-        # All pipeline outputs should be populated
+        # All pipeline outputs must be populated
+        assert final.fundamentals_brief is not None
+        assert final.news_brief is not None
+        assert final.sentiment_brief is not None
         assert final.analyst_brief is not None
         assert final.bull_case is not None
         assert final.bear_case is not None
@@ -373,7 +400,11 @@ class TestWorkflow:
         assert final.verdict.verdict in {"BUY", "HOLD", "AVOID"}
         assert final.confidence is not None
         assert 0 <= final.confidence.score <= 100
-        # Trace: Researcher(1) + Analyst(2) + ChartReader(3) + Optimist(4)
-        #      + Skeptic(5) + OptRebuttal(6) + SkcRebuttal(7) + Judge(8)
-        #      + FactCheckGate(9) + Confidence(10)  [no retry in clean run]
-        assert len(final.trace) >= 10
+        # Phase 1 trace: Researcher + FundamentalsAnalyst + NewsAnalyst +
+        # SentimentAnalyst + ChartReader + Analyst + Optimist + Skeptic +
+        # OptRebuttal + SkepRebuttal + Judge + FactCheckGate + Confidence = 13
+        assert len(final.trace) >= 13
+        agent_names = {t.agent for t in final.trace}
+        assert "FundamentalsAnalyst" in agent_names
+        assert "NewsAnalyst" in agent_names
+        assert "SentimentAnalyst" in agent_names

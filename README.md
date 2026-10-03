@@ -131,7 +131,12 @@ confidence score is penalised.
 | `data/listings.json` — hand-maintained, ships empty (populate manually) | ❌ Not populated |
 | `data/investors.json` — hand-maintained, ships empty (populate manually) | ❌ Not populated |
 | Backtest-lite evaluation (20 tickers, cutoff simulation) | ✅ Done |
-| Unit tests — 214 tests across 13 test files, 211 passing (3 fixed) | ✅ Done |
+| Phase 1: FundamentalsAnalyst, NewsAnalyst, SentimentAnalyst agents | ✅ Done |
+| Phase 1: Analyst merge node (synthesis + fallback paths) | ✅ Done |
+| Phase 1: Fan-out workflow (sequential specialist chain) | ✅ Done |
+| Phase 1: LLM rate limiter (token bucket, LLM_RPM=40) + 429 backoff | ✅ Done |
+| Phase 1: SQLite disk cache (stdlib, Python 3.14 compatible, TTL configurable) | ✅ Done |
+| Unit tests — 214 + ~30 Phase 1 tests (run suite to confirm) | 🔶 Partial |
 | NSE/BSE filings | ❌ Not done |
 
 ---

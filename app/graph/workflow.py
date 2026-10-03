@@ -3,23 +3,36 @@ app/graph/workflow.py
 ---------------------
 LangGraph StateGraph for the InvestDebate pipeline.
 
-Phase 5 graph — Chart Reader inserted between Analyst and Optimist:
+Phase 1 graph — fan-out analyst team:
 
-  Researcher → Analyst → ChartReader → Optimist → Skeptic
-             → Optimist-Rebuttal → Skeptic-Rebuttal → Judge
-             → Fact-Check Gate ──► (failures?) ──► Retry Node ──► Judge
-                                └─► (pass / max retries) ──► Confidence → END
+  Researcher
+    → FundamentalsAnalyst  ─┐
+    → NewsAnalyst          ─┤ (sequential — LangGraph is sync)
+    → SentimentAnalyst     ─┤
+    → ChartReader          ─┘
+    → Analyst (merge)
+    → Optimist → Skeptic
+    → Optimist-Rebuttal → Skeptic-Rebuttal
+    → Judge
+    → Fact-Check Gate ──► (failures?) ──► Retry Node ──► Judge
+                       └─► (pass / max retries) ──► Confidence → END
+
+Fan-out design
+--------------
+LangGraph's StateGraph is synchronous.  True parallelism requires an async
+graph (LangGraph 0.2+) with async node functions, which adds significant
+complexity for free-tier LLMs that benefit from the rate limiter anyway.
+For now the four specialist nodes run sequentially (still faster than a
+single monolithic analyst since each is more focused).
+
+Failed branches are recorded in trace and fetch_errors but do NOT abort the
+pipeline.  The Analyst merge node synthesises whatever is available.
 
 Retry logic
 -----------
-- The Fact-Check Gate is deterministic Python (no LLM).
-- On failure it routes to a Retry node that:
-    * increments retry_count
-    * stores the specific failures in fact_check_failures
-    * then routes back to Judge (the most common source of bad citations)
-- After MAX_RETRIES the gate strips unverifiable claims, records them in
-  fetch_errors, lowers confidence, and routes to END.
-- MAX_RETRIES = 2 (so the Judge can run at most 3 times total).
+Same as before: FactCheckGate → RetryCoordinator → Judge (max MAX_RETRIES).
+After max retries, confidence is computed with a penalty.
+If verdict is None (all LLM calls failed), run_failed is set True.
 """
 
 from __future__ import annotations
@@ -32,9 +45,12 @@ from langgraph.graph import END, StateGraph
 
 from app.agents.analyst import run_analyst
 from app.agents.chart_reader import run_chart_reader
+from app.agents.fundamentals import run_fundamentals_analyst
 from app.agents.judge import run_judge
+from app.agents.news_analyst import run_news_analyst
 from app.agents.optimist import run_optimist
 from app.agents.researcher import run_researcher
+from app.agents.sentiment import run_sentiment_analyst
 from app.agents.skeptic import run_skeptic
 from app.graph.state import AgentCall, GraphState
 from app.verify.confidence import compute_confidence
@@ -62,7 +78,6 @@ def run_skeptic_rebuttal(state: GraphState) -> dict:
 def run_fact_check_gate(state: GraphState) -> dict:
     """
     Deterministic node: checks all agent outputs against the evidence pack.
-    Stores failures in state so the conditional edge can route accordingly.
     Does NOT call any LLM.
     """
     timestamp = datetime.now(timezone.utc).isoformat()
@@ -95,13 +110,7 @@ def run_fact_check_gate(state: GraphState) -> dict:
 # ── Retry node ─────────────────────────────────────────────────────────────────
 
 def run_retry(state: GraphState) -> dict:
-    """
-    Increments retry_count and prepares the Judge for another attempt by
-    injecting the specific failures into the prompt context.
-
-    The failures are already in state.fact_check_failures; the Judge prompt
-    (Phase 3 update) reads them and corrects citations.
-    """
+    """Increments retry_count and prepares the Judge for another attempt."""
     timestamp = datetime.now(timezone.utc).isoformat()
     new_count = state.retry_count + 1
 
@@ -128,20 +137,12 @@ def run_retry(state: GraphState) -> dict:
 
 def run_confidence(state: GraphState) -> dict:
     """
-    Compute the heuristic confidence score from state + fact-check results.
-    Also strips unverifiable claims from the verdict when max retries exceeded.
-
-    If the Judge produced no valid output (verdict is None), mark the run as
-    failed and record the failure reasons instead of computing a score.
+    Compute heuristic confidence or mark run as failed if no verdict exists.
     """
     timestamp = datetime.now(timezone.utc).isoformat()
     errors = list(state.fetch_errors)
 
-    # ── Honesty check: if no verdict was produced, the run has failed ──────────
-    # This happens when all LLM calls to the Judge (and debaters) returned errors.
-    # In that case we MUST NOT show a confidence score — it would be meaningless.
     if state.verdict is None:
-        # Collect the reasons from trace entries whose output_summary starts "FAILED"
         reasons = [
             f"{entry.agent}: {entry.output_summary}"
             for entry in state.trace
@@ -163,10 +164,8 @@ def run_confidence(state: GraphState) -> dict:
             "trace": state.trace + [trace_entry],
         }
 
-    # Re-run fact check to get the final pass rate (state may have been corrected)
     fc_result = run_fact_check(state)
 
-    # If we exhausted retries and still have failures: record them in fetch_errors.
     if fc_result.failures and state.retry_count >= MAX_RETRIES:
         stripped = list(fc_result.failures)
         errors.append(
@@ -204,11 +203,6 @@ def run_confidence(state: GraphState) -> dict:
 # ── Conditional edge: gate routing ────────────────────────────────────────────
 
 def _gate_routing(state: GraphState) -> Literal["retry", "confidence"]:
-    """
-    Called after run_fact_check_gate.
-    Routes to "retry" if there are failures AND retries remain,
-    otherwise routes to "confidence" (terminal path).
-    """
     has_failures = bool(state.fact_check_failures)
     retries_left = state.retry_count < MAX_RETRIES
     if has_failures and retries_left:
@@ -221,41 +215,58 @@ def _gate_routing(state: GraphState) -> Literal["retry", "confidence"]:
 def build_graph() -> StateGraph:
     graph = StateGraph(GraphState)
 
-    # Nodes
-    graph.add_node("researcher",        run_researcher)
-    graph.add_node("analyst",           run_analyst)
-    graph.add_node("chart_reader",      run_chart_reader)
-    graph.add_node("optimist",          run_optimist)
-    graph.add_node("skeptic",           run_skeptic)
-    graph.add_node("optimist_rebuttal", run_optimist_rebuttal)
-    graph.add_node("skeptic_rebuttal",  run_skeptic_rebuttal)
-    graph.add_node("judge",             run_judge)
-    graph.add_node("fact_check_gate",   run_fact_check_gate)
-    graph.add_node("retry",             run_retry)
-    graph.add_node("confidence",        run_confidence)
+    # Researcher
+    graph.add_node("researcher",            run_researcher)
 
-    # Linear path — Chart Reader sits between Analyst and Optimist
+    # Fan-out: four specialist nodes (sequential — all write different state keys)
+    graph.add_node("fundamentals_analyst",  run_fundamentals_analyst)
+    graph.add_node("news_analyst",          run_news_analyst)
+    graph.add_node("sentiment_analyst",     run_sentiment_analyst)
+    graph.add_node("chart_reader",          run_chart_reader)
+
+    # Merge: synthesise specialist briefs into AnalystBrief
+    graph.add_node("analyst",              run_analyst)
+
+    # Debate
+    graph.add_node("optimist",             run_optimist)
+    graph.add_node("skeptic",              run_skeptic)
+    graph.add_node("optimist_rebuttal",    run_optimist_rebuttal)
+    graph.add_node("skeptic_rebuttal",     run_skeptic_rebuttal)
+    graph.add_node("judge",                run_judge)
+
+    # Verification
+    graph.add_node("fact_check_gate",      run_fact_check_gate)
+    graph.add_node("retry",                run_retry)
+    graph.add_node("confidence",           run_confidence)
+
+    # ── Edges ──────────────────────────────────────────────────────────────────
+
+    # Researcher → fan-out (sequential chain)
     graph.set_entry_point("researcher")
-    graph.add_edge("researcher",        "analyst")
-    graph.add_edge("analyst",           "chart_reader")
-    graph.add_edge("chart_reader",      "optimist")
-    graph.add_edge("optimist",          "skeptic")
-    graph.add_edge("skeptic",           "optimist_rebuttal")
-    graph.add_edge("optimist_rebuttal", "skeptic_rebuttal")
-    graph.add_edge("skeptic_rebuttal",  "judge")
-    graph.add_edge("judge",             "fact_check_gate")
+    graph.add_edge("researcher",           "fundamentals_analyst")
+    graph.add_edge("fundamentals_analyst", "news_analyst")
+    graph.add_edge("news_analyst",         "sentiment_analyst")
+    graph.add_edge("sentiment_analyst",    "chart_reader")
 
-    # Conditional edge: retry loop or terminal
+    # Fan-out → merge
+    graph.add_edge("chart_reader",         "analyst")
+
+    # Debate pipeline
+    graph.add_edge("analyst",              "optimist")
+    graph.add_edge("optimist",             "skeptic")
+    graph.add_edge("skeptic",              "optimist_rebuttal")
+    graph.add_edge("optimist_rebuttal",    "skeptic_rebuttal")
+    graph.add_edge("skeptic_rebuttal",     "judge")
+    graph.add_edge("judge",                "fact_check_gate")
+
+    # Conditional: retry loop or terminal
     graph.add_conditional_edges(
         "fact_check_gate",
         _gate_routing,
         {"retry": "retry", "confidence": "confidence"},
     )
-
-    # Retry loops back to judge only (most common source of bad citations)
-    graph.add_edge("retry", "judge")
-
-    graph.add_edge("confidence", END)
+    graph.add_edge("retry",                "judge")
+    graph.add_edge("confidence",           END)
 
     return graph.compile()
 

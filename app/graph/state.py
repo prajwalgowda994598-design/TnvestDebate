@@ -57,9 +57,50 @@ class AgentCall(BaseModel):
     fact_check_failures: list[str] = Field(default_factory=list)
 
 
+class FundamentalsBrief(BaseModel):
+    """
+    Output of the FundamentalsAnalyst agent (Phase 1 split).
+    Covers price history, valuation ratios, margins, balance-sheet metrics.
+    Every cited item must end with an evidence ID: (E1) or (E3, E7).
+    """
+
+    positives: list[str]        # fundamental positives with evidence IDs
+    risks: list[str]            # fundamental risks with evidence IDs
+    notable_numbers: list[str]  # key metrics with evidence IDs
+    data_gaps: list[str]        # missing fundamental data (no citations needed)
+
+
+class NewsBrief(BaseModel):
+    """
+    Output of the NewsAnalyst agent (Phase 1 split).
+    Covers recent headlines and SEC/BSE filing excerpts.
+    Every cited item must end with an evidence ID.
+    """
+
+    recent_developments: list[str]  # significant recent events with IDs
+    sentiment_signals: list[str]    # tone / direction of news flow with IDs
+    filing_highlights: list[str]    # key points from filings; empty if no filing data
+    data_gaps: list[str]            # e.g. "No filing data for this ticker"
+
+
+class SentimentBrief(BaseModel):
+    """
+    Output of the SentimentAnalyst agent (Phase 1 split).
+    Derived ONLY from headlines and news evidence already in the Evidence Pack —
+    no invented social-media data.  States explicitly when social data is absent.
+    """
+
+    overall_tone: str               # "positive" | "negative" | "mixed" | "neutral"
+    key_themes: list[str]           # recurring themes in the news with IDs
+    risk_flags: list[str]           # negative signals that deserve attention with IDs
+    data_note: str                  # honest note about available sources
+    # e.g. "Based on 8 RSS headlines only. No social-media data available."
+
+
 class AnalystBrief(BaseModel):
     """
-    Output of the Analyst agent.
+    Merged output consumed by Optimist / Skeptic / Judge.
+    Synthesises FundamentalsBrief + NewsBrief + SentimentBrief.
     Every string in positives / risks / notable_numbers must end with
     one or more evidence ID citations, e.g. "(E3, E7)".
     """
@@ -133,8 +174,13 @@ class GraphState(BaseModel):
 
     # pipeline outputs (all Optional; filled in as the graph runs)
     evidence_pack: list[Evidence] = Field(default_factory=list)
+    # Phase 1 specialist briefs (fan-out)
+    fundamentals_brief: Optional[FundamentalsBrief] = None
+    news_brief: Optional[NewsBrief] = None
+    sentiment_brief: Optional[SentimentBrief] = None
+    # Merged brief (consumed by Optimist/Skeptic/Judge)
     analyst_brief: Optional[AnalystBrief] = None
-    technicals: Optional[str] = None  # plain text summary until Phase 5
+    technicals: Optional[str] = None  # plain text summary from ChartReader
     bull_case: Optional[Argument] = None
     bear_case: Optional[Argument] = None
     verdict: Optional[JudgeVerdict] = None

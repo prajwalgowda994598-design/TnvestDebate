@@ -22,3 +22,6 @@ data/market_snapshot.json
 # OS noise
 .DS_Store
 Thumbs.db
+
+# LLM response cache (regenerated automatically)
+data/.llm_cache.db

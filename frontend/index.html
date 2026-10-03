@@ -1251,15 +1251,20 @@ function renderRunFailed(data) {
 
 // ── Agent name → CSS class ────────────────────────────────────────────────────
 const AGENT_CLASS = {
-  Researcher:      "researcher",
-  Analyst:         "analyst",
-  ChartReader:     "analyst",
-  Optimist:        "optimist",
-  Skeptic:         "skeptic",
-  Judge:           "judge",
-  FactCheckGate:   "fact",
-  RetryCoordinator:"retry",
-  Confidence:      "conf",
+  // Phase 1 fan-out specialists
+  FundamentalsAnalyst: "analyst",
+  NewsAnalyst:         "analyst",
+  SentimentAnalyst:    "analyst",
+  // Existing agents
+  Researcher:          "researcher",
+  Analyst:             "analyst",
+  ChartReader:         "analyst",
+  Optimist:            "optimist",
+  Skeptic:             "skeptic",
+  Judge:               "judge",
+  FactCheckGate:       "fact",
+  RetryCoordinator:    "retry",
+  Confidence:          "conf",
 };
 
 // ── Render trace entry ────────────────────────────────────────────────────────
