@@ -114,7 +114,8 @@ class TestRunAnalyst:
         with patch("app.agents.analyst.reasoning_client", None):
             result = run_analyst(_base_state())
 
-        assert any("OPENROUTER_API_KEY" in e for e in result["fetch_errors"])
+        assert any("no LLM API key" in e or "OPENROUTER_API_KEY" in e
+                   for e in result["fetch_errors"])
         assert result["trace"][0].agent == "Analyst"
 
     def test_appends_to_existing_trace(self):

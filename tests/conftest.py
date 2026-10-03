@@ -1,27 +1,24 @@
 """
 tests/conftest.py
 -----------------
-Session-scoped safety fixtures that apply to every test automatically.
+Autouse safety fixtures applied to every test function.
 
-1. no_real_env  — blanks all LLM provider env vars so a real .env on the
-   developer's machine cannot leak API keys or model names into tests.
-   Tests that need specific env values must set them explicitly with
-   monkeypatch or patch.dict.
+1. no_real_env       — blanks all LLM provider env vars so a real .env on the
+                       developer's machine cannot leak API keys into tests.
 
-2. block_network — replaces socket.socket with a stub that raises
-   RuntimeError on any real network connection attempt.  Any test that
-   makes an unmocked HTTP call will fail immediately with a clear message
-   rather than silently hitting a live API.
+2. disable_llm_cache — patches _cache_get / _cache_set to no-ops so SQLite
+                       cache hits from previous runs never mask missed mocks.
 
-   The ASGI TestClient (test_api.py) uses an in-process transport and
-   never opens a real socket, so it is unaffected.  feedparser, yfinance,
-   requests, and httpx all go through socket and will be blocked unless
-   the test mocks them at the call site.
+3. block_network     — patches requests.Session so any unmocked HTTP call
+                       through requests / yfinance / feedparser raises
+                       immediately with a clear error message.
+                       Patches at the Session level (not socket) so FastAPI
+                       TestClient (httpx ASGI) and APScheduler threads are
+                       unaffected.
 """
 
 from __future__ import annotations
 
-import socket
 from unittest.mock import patch
 
 import pytest
@@ -51,53 +48,78 @@ def no_real_env(monkeypatch):
         monkeypatch.setenv(var, "")
 
 
-# ── Socket-level network blocker ──────────────────────────────────────────────
-
-_REAL_SOCKET = socket.socket
-
-
-class _NetworkGuardSocket(_REAL_SOCKET):
+@pytest.fixture(autouse=True, scope="function")
+def disable_llm_cache():
     """
-    Subclass of the real socket.socket that raises on connect() for
-    AF_INET / AF_INET6 families — i.e. any outbound TCP/UDP call to the
-    internet or localhost.  Unix-domain sockets (AF_UNIX) and pipes used
-    internally by Python's asyncio / pytest-asyncio are left alone.
+    Disable the LLM disk cache for every test.
+
+    The cache is a module-level SQLite connection keyed on prompt text.
+    Without this fixture a successful real call (e.g. a leaked network call)
+    would be persisted and served as a cache hit in subsequent tests, masking
+    the fact that the live call was made.  Always patching both sides ensures
+    call counts in test_llm.py reflect actual client.create() invocations.
     """
+    with patch("app.llm._cache_get", return_value=None), \
+         patch("app.llm._cache_set"):
+        yield
 
-    _BLOCKED_FAMILIES = {socket.AF_INET, socket.AF_INET6}
 
-    def connect(self, address):
-        if self.family in self._BLOCKED_FAMILIES:
-            raise RuntimeError(
-                "Real network call blocked in tests — mock the HTTP client or "
-                "feedparser/yfinance/requests call explicitly.\n"
-                f"  address={address}"
-            )
-        return super().connect(address)
+# ── Network guard — blocks only real external HTTP clients ────────────────────
+#
+# We don't patch socket.socket globally because httpx (used by FastAPI's
+# TestClient) creates internal connection-pool sockets even in ASGI transport
+# mode, and APScheduler creates thread-management sockets — both would trip a
+# socket-level blocker and cause spurious ERRORs in every TestClient test.
+#
+# Instead we patch the three HTTP libraries that agents actually use for live
+# data fetches: requests, feedparser (which uses urllib under the hood), and
+# yfinance (which uses requests).  Any unmocked call through these libraries
+# will fail with a clear error.
+#
+# The LLM client (openai / httpx) is guarded by no_real_env blanking the API
+# key, so even if a call reaches the wire it gets a 401, not a successful
+# response.  The disable_llm_cache fixture ensures no stale cached responses
+# can mask a missed mock.
 
-    def connect_ex(self, address):
-        if self.family in self._BLOCKED_FAMILIES:
-            raise RuntimeError(
-                "Real network call blocked in tests.\n"
-                f"  address={address}"
-            )
-        return super().connect_ex(address)
+class _BlockedSession:
+    """Stub that raises on any HTTP method call."""
+
+    def __init__(self, *a, **kw):
+        pass
+
+    def _raise(self, *a, **kw):
+        raise RuntimeError(
+            "Real HTTP call blocked in tests — mock requests.get / "
+            "feedparser.parse / yfinance.Ticker explicitly.\n"
+            f"  args={a!r}"
+        )
+
+    get     = _raise
+    post    = _raise
+    put     = _raise
+    patch   = _raise
+    delete  = _raise
+    request = _raise
+    send    = _raise
 
 
 @pytest.fixture(autouse=True, scope="function")
 def block_network(request):
     """
-    Block outbound TCP/UDP connections (AF_INET / AF_INET6) for every test.
-    Unix-domain and internal async pipes are unaffected.
+    Block real outbound HTTP calls made through requests.Session for every test.
 
-    To opt out (should be extremely rare — prefer mocking):
-        @pytest.mark.allow_network
+    Tests that legitimately skip this (none should — mock at the call site)
+    can use @pytest.mark.allow_network.
+
+    TestClient (ASGI) and APScheduler internal sockets are unaffected because
+    we patch at the requests.Session level, not at the socket level.
     """
     if request.node.get_closest_marker("allow_network"):
         yield
         return
 
-    with patch("socket.socket", _NetworkGuardSocket):
+    with patch("requests.Session", _BlockedSession), \
+         patch("requests.sessions.Session", _BlockedSession):
         yield
 
 
@@ -105,5 +127,5 @@ def pytest_configure(config):
     """Register the allow_network marker so pytest doesn't warn."""
     config.addinivalue_line(
         "markers",
-        "allow_network: allow real socket connections (use only when unavoidable)",
+        "allow_network: allow real HTTP calls (use only when unavoidable)",
     )

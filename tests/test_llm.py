@@ -168,7 +168,13 @@ class TestProviderConfig:
 # ── 2–4. call_structured behaviour ────────────────────────────────────────────
 
 class TestCallStructured:
-    """Tests run against the real call_structured function with a mock client."""
+    """
+    Tests run against the real call_structured function with a mock client.
+
+    The disk cache is bypassed in every test by patching _cache_get to always
+    return None (no hit) and _cache_set to a no-op.  This ensures call counts
+    reflect live calls only, not cache hits from previous test runs.
+    """
 
     def _client(self, *responses) -> MagicMock:
         """Return a mock OpenAI client whose create() yields the given responses."""
@@ -180,9 +186,11 @@ class TestCallStructured:
         from app.llm import call_structured
 
         client = self._client(_make_completion('{"value": 42}'))
-        result, err = call_structured(
-            client, "any-model", "sys", "usr", _Simple
-        )
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
         assert err is None
         assert result == _Simple(value=42)
 
@@ -194,9 +202,11 @@ class TestCallStructured:
         good = _make_completion('{"value": 7}')
         client = self._client(bad, good)
 
-        result, err = call_structured(
-            client, "any-model", "sys", "usr", _Simple
-        )
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
         assert err is None
         assert result == _Simple(value=7)
         assert client.chat.completions.create.call_count == 2
@@ -208,9 +218,11 @@ class TestCallStructured:
         bad = _make_completion('{"wrong_field": "always bad"}')
         client = self._client(*[bad] * (MAX_RETRIES + 1))
 
-        result, err = call_structured(
-            client, "any-model", "sys", "usr", _Simple
-        )
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
         assert result is None
         assert err is not None
         assert "Max retries exceeded" in err
@@ -223,9 +235,11 @@ class TestCallStructured:
         client = MagicMock()
         client.chat.completions.create.side_effect = RuntimeError("auth error")
 
-        result, err = call_structured(
-            client, "any-model", "sys", "usr", _Simple
-        )
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
         assert result is None
         assert "LLM call failed" in err
         # Must not retry on non-retryable errors
