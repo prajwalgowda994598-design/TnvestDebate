@@ -1,0 +1,24 @@
+﻿# Secrets & local config
+.env
+
+# Databases (user password hashes)
+*.db
+
+# Python virtual environment
+.venv/
+
+# Python bytecode and test caches
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+
+# LLM disk cache
+.cache/
+
+# Generated runtime data (scheduler regenerates this)
+data/market_snapshot.json
+
+# OS noise
+.DS_Store
+Thumbs.db

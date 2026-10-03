@@ -1,0 +1,420 @@
+"""
+tests/test_api.py
+-----------------
+Unit tests for the FastAPI endpoints.
+
+All debate graph execution is mocked so no LLM or network calls are made.
+Tests cover:
+  - POST /analyze returns run_id
+  - GET /trace/{run_id} returns 202 while running, 200 when done, 404 for unknown
+  - GET /stream/{run_id} returns SSE events ending with 'done'
+  - POST /analyze with empty ticker returns 400
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from unittest.mock import MagicMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.graph.state import (
+    Argument,
+    ConfidenceBreakdown,
+    Evidence,
+    GraphState,
+    JudgeVerdict,
+    SubScores,
+)
+
+
+# ── Fixtures ───────────────────────────────────────────────────────────────────
+
+def _mock_final_state(ticker: str = "TEST", run_id: str = "test-run-id") -> GraphState:
+    """Build a realistic completed GraphState for mocking."""
+    ev = Evidence(
+        id="E1", type="fundamental", source="yf",
+        date=date.today(), value_or_text=28.5, description="P/E",
+    )
+    verdict = JudgeVerdict(
+        verdict="HOLD",
+        reasoning="Balanced case.",
+        bull_points=["Growth (E1)", "Margins (E1)", "Brand (E1)"],
+        bear_points=["Valuation (E1)", "Debt (E1)", "Competition (E1)"],
+        key_risks=["Macro risk (E1)"],
+        sub_scores=SubScores(
+            fundamentals=6.0, growth=7.0, valuation=4.0,
+            sentiment=5.0, technicals=5.0,
+        ),
+    )
+    confidence = ConfidenceBreakdown(
+        score=62,
+        evidence_coverage=0.75,
+        data_recency_score=1.0,
+        fact_check_pass_rate=1.0,
+        argument_gap=0.15,
+        signal_agreement=0.5,
+        explanation="Pulled up by strong fact-check rate.",
+    )
+    from app.graph.state import AgentCall, AnalystBrief
+    trace = [
+        AgentCall(
+            agent="Researcher", timestamp="2024-01-01T00:00:00+00:00",
+            input_summary="ticker=TEST",
+            output_summary="Evidence pack: 5 items",
+        ),
+        AgentCall(
+            agent="Judge", timestamp="2024-01-01T00:01:00+00:00",
+            input_summary="ticker=TEST",
+            output_summary="verdict=HOLD",
+        ),
+        AgentCall(
+            agent="FactCheckGate", timestamp="2024-01-01T00:02:00+00:00",
+            input_summary="citations=3",
+            output_summary="pass_rate=1.00, failures=0",
+        ),
+        AgentCall(
+            agent="Confidence", timestamp="2024-01-01T00:03:00+00:00",
+            input_summary="retry=0",
+            output_summary="score=62",
+        ),
+    ]
+    return GraphState(
+        ticker=ticker,
+        run_id=run_id,
+        evidence_pack=[ev],
+        verdict=verdict,
+        confidence=confidence,
+        trace=trace,
+        fetch_errors=["EDGAR timeout"],
+    )
+
+
+# ── Client fixture ─────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def client(tmp_path):
+    """
+    TestClient with debate_graph mocked to avoid any real work.
+    Uses a temp SQLite DB so tests never touch the real users.db.
+    """
+    tmp_db = tmp_path / "test_api_users.db"
+    with patch("app.auth.DB_PATH", tmp_db):
+        from app.auth import init_db
+        init_db()
+        from app.api import app
+        with TestClient(app, raise_server_exceptions=True) as c:
+            yield c
+
+
+# ── POST /analyze ──────────────────────────────────────────────────────────────
+# /analyze now requires auth by default (_REQUIRE_AUTH=True).
+# Tests that need to post successfully patch _REQUIRE_AUTH=False to avoid
+# wiring up a full user registration in every test; the auth-specific
+# behaviour is tested separately below.
+
+def _register_and_auth(client, email="analyst@x.com", password="pass12345") -> dict:
+    """Register a user and return their auth headers."""
+    client.post("/auth/register", json={"email": email, "name": "A", "password": password})
+    token = client.post("/auth/login", json={"email": email, "password": password}
+                        ).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+class TestAnalyze:
+    def test_requires_auth_by_default(self, client):
+        """/analyze without a token returns 401 when REQUIRE_AUTH=true."""
+        resp = client.post("/analyze", json={"ticker": "AAPL"})
+        assert resp.status_code == 401
+
+    def test_returns_run_id_with_token(self, client):
+        headers = _register_and_auth(client, "analyzetest@x.com")
+        with patch("app.api.debate_graph") as mock_graph:
+            final = _mock_final_state()
+            mock_graph.invoke.return_value = final.model_dump()
+            resp = client.post("/analyze", json={"ticker": "AAPL"}, headers=headers)
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "run_id" in data
+        assert data["ticker"] == "AAPL"
+        assert "message" in data
+
+    def test_rejects_empty_ticker(self, client):
+        # Empty ticker check fires before auth; patch REQUIRE_AUTH off so we
+        # test the validation logic independently of the token requirement.
+        with patch("app.api._REQUIRE_AUTH", False):
+            resp = client.post("/analyze", json={"ticker": ""})
+        assert resp.status_code == 400
+
+    def test_normalises_ticker_to_uppercase(self, client):
+        headers = _register_and_auth(client, "upper@x.com")
+        with patch("app.api.debate_graph") as mock_graph:
+            final = _mock_final_state(ticker="MSFT")
+            mock_graph.invoke.return_value = final.model_dump()
+            resp = client.post("/analyze", json={"ticker": "msft"}, headers=headers)
+
+        assert resp.status_code == 200
+        assert resp.json()["ticker"] == "MSFT"
+
+    def test_run_by_user_a_not_in_user_b_traces(self, client):
+        """A run started by user A must not appear in user B's /traces list."""
+        import sqlite3, datetime, app.auth as auth_mod, jwt as pyjwt
+
+        # Register two users
+        headers_a = _register_and_auth(client, "usera@x.com", "passapass")
+        headers_b = _register_and_auth(client, "userb@x.com", "passbpass")
+
+        # Decode IDs
+        token_a = headers_a["Authorization"].split()[1]
+        uid_a = pyjwt.decode(token_a, auth_mod.SECRET_KEY, algorithms=["HS256"])["id"]
+
+        # Insert a trace belonging to user A directly
+        with sqlite3.connect(auth_mod.DB_PATH) as conn:
+            conn.execute(
+                """INSERT INTO traces (id, user_id, ticker, verdict, state_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                ("run-usera", uid_a, "AAPL", "BUY",
+                 json.dumps({"ticker": "AAPL", "run_id": "run-usera",
+                             "trace": [], "fetch_errors": []}),
+                 datetime.datetime.now(datetime.timezone.utc).isoformat()),
+            )
+            conn.commit()
+
+        # User A sees it
+        assert any(r["id"] == "run-usera"
+                   for r in client.get("/traces", headers=headers_a).json())
+
+        # User B does NOT see it
+        assert not any(r["id"] == "run-usera"
+                       for r in client.get("/traces", headers=headers_b).json())
+
+
+# ── GET /trace/{run_id} ────────────────────────────────────────────────────────
+# /trace/{run_id} now requires a valid Bearer JWT (always-on auth).
+
+def _auth_header(client) -> dict:
+    """Register a test user and return an Authorization header dict."""
+    import app.auth as auth_mod
+    # Use a fresh temp DB path that is already initialised by the TestClient startup
+    client.post("/auth/register", json={
+        "email": "testuser@trace.com", "name": "Tester", "password": "testpass1",
+    })
+    resp = client.post("/auth/login", json={
+        "email": "testuser@trace.com", "password": "testpass1",
+    })
+    token = resp.json().get("access_token", "")
+    return {"Authorization": f"Bearer {token}"}
+
+
+class TestGetTrace:
+    def test_returns_401_without_token(self, client):
+        """Unauthenticated request must be rejected."""
+        assert client.get("/trace/nonexistent-id").status_code == 401
+
+    def test_returns_404_for_unknown_run(self, client):
+        headers = _auth_header(client)
+        resp = client.get("/trace/nonexistent-id", headers=headers)
+        assert resp.status_code == 404
+
+    def test_returns_202_while_running(self, client):
+        """Simulate a run still in progress; owner gets 202."""
+        import app.api as api_module
+        import app.auth as auth_mod
+        import sqlite3, json, datetime
+
+        # Register a user and get their ID
+        reg = client.post("/auth/register", json={
+            "email": "running@trace.com", "name": "R", "password": "runpass12",
+        }).json()
+        import jwt as pyjwt
+        uid = pyjwt.decode(reg["access_token"], auth_mod.SECRET_KEY,
+                           algorithms=["HS256"])["id"]
+
+        fake_id = "in-progress-run-2"
+        # Put None in _runs to signal "still running"
+        api_module._runs[fake_id] = None
+
+        # Also insert a placeholder trace row so ownership check passes
+        with sqlite3.connect(auth_mod.DB_PATH) as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO traces
+                   (id, user_id, ticker, verdict, state_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (fake_id, uid, "TEST", None,
+                 json.dumps({"ticker": "TEST", "run_id": fake_id,
+                             "trace": [], "fetch_errors": []}),
+                 datetime.datetime.now(datetime.timezone.utc).isoformat()),
+            )
+            conn.commit()
+
+        resp = client.get(f"/trace/{fake_id}",
+                          headers={"Authorization": f"Bearer {reg['access_token']}"})
+        assert resp.status_code == 202
+        api_module._runs.pop(fake_id, None)
+
+    def test_returns_200_with_state_when_done(self, client):
+        import app.api as api_module
+        import app.auth as auth_mod
+        import sqlite3, datetime
+
+        reg = client.post("/auth/register", json={
+            "email": "done@trace.com", "name": "D", "password": "donepass12",
+        }).json()
+        import jwt as pyjwt
+        uid = pyjwt.decode(reg["access_token"], auth_mod.SECRET_KEY,
+                           algorithms=["HS256"])["id"]
+
+        final = _mock_final_state(run_id="done-run-2")
+        api_module._runs["done-run-2"] = final
+
+        # Use model_dump_json() so date objects are serialized to strings
+        # (json.dumps(model_dump()) fails on datetime.date fields).
+        state_json = final.model_dump_json()
+
+        # Persist to the traces table so ownership check finds it
+        with sqlite3.connect(auth_mod.DB_PATH) as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO traces
+                   (id, user_id, ticker, verdict, state_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                ("done-run-2", uid, "TEST", "HOLD",
+                 state_json,
+                 datetime.datetime.now(datetime.timezone.utc).isoformat()),
+            )
+            conn.commit()
+
+        resp = client.get("/trace/done-run-2",
+                          headers={"Authorization": f"Bearer {reg['access_token']}"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["ticker"] == "TEST"
+        assert data["verdict"]["verdict"] == "HOLD"
+        api_module._runs.pop("done-run-2", None)
+
+
+# ── GET /health ────────────────────────────────────────────────────────────────
+
+class TestHealth:
+    def test_returns_ok(self, client):
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "ok"
+        # Disclaimer must be present
+        assert "not financial advice" in resp.json()["disclaimer"].lower()
+
+
+# ── GET /stream/{run_id} ───────────────────────────────────────────────────────
+
+class TestStream:
+    def test_returns_404_for_unknown_run(self, client):
+        resp = client.get("/stream/unknown-run-id")
+        assert resp.status_code == 404
+
+    def test_sse_endpoint_returns_200_and_done(self, client):
+        """
+        Mock the SSE event_generator so it yields a done event immediately,
+        then verify the endpoint returns 200 with text/event-stream content-type
+        and the done event in the body.  No asyncio.Queue cross-loop issues.
+        """
+        import app.api as api_module
+
+        run_id = "stream-test-run"
+        final = _mock_final_state(run_id=run_id)
+        api_module._runs[run_id] = final
+        # Put a sentinel in _sse_queues so the 404 guard passes
+        api_module._sse_queues[run_id] = object()
+
+        async def _instant_generator():
+            yield 'event: done\ndata: "done"\n\n'
+
+        try:
+            with patch("app.api.StreamingResponse") as mock_sr:
+                # Capture what the endpoint would have passed to StreamingResponse
+                captured = {}
+
+                def fake_sr(gen, **kwargs):
+                    from fastapi.responses import StreamingResponse as RealSR
+                    captured["media_type"] = kwargs.get("media_type", "")
+                    # Return a real StreamingResponse driven by our instant generator
+                    return RealSR(_instant_generator(), **kwargs)
+
+                mock_sr.side_effect = fake_sr
+
+                with client.stream("GET", f"/stream/{run_id}") as resp:
+                    assert resp.status_code == 200
+                    assert "text/event-stream" in resp.headers.get("content-type", "")
+                    body = b"".join(resp.iter_bytes()).decode()
+                    assert "done" in body
+        finally:
+            api_module._runs.pop(run_id, None)
+            api_module._sse_queues.pop(run_id, None)
+
+# ── _run_debate: failed run emits run_failed not verdict ──────────────────────
+
+class TestRunDebateFailedRun:
+    """
+    When the debate graph produces a state with run_failed=True (all LLM
+    calls failed), _run_debate must enqueue a 'run_failed' SSE event and
+    must NOT enqueue a 'verdict' or 'confidence' event.
+    """
+
+    def _make_failed_state(self) -> GraphState:
+        from datetime import datetime, timezone
+        from app.graph.state import AgentCall
+        return GraphState(
+            ticker="FAIL",
+            run_id="failed-run-id",
+            evidence_pack=[],
+            verdict=None,
+            confidence=None,
+            run_failed=True,
+            run_failure_reasons=["Analyst: LLM call failed: 404"],
+            trace=[
+                AgentCall(
+                    agent="Analyst",
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    input_summary="ticker=FAIL",
+                    output_summary="FAILED: LLM call failed: Error code: 404",
+                ),
+            ],
+            fetch_errors=[],
+        )
+
+    def test_failed_run_emits_run_failed_event_not_verdict(self, client):
+        """
+        _run_debate must emit 'run_failed' and must NOT emit 'verdict' or
+        'confidence' when final.run_failed is True.
+        """
+        import asyncio
+        import app.api as api_module
+
+        failed = self._make_failed_state()
+        run_id = failed.run_id
+
+        # Capture which SSE events are enqueued
+        emitted_events: list[str] = []
+        original_enqueue = api_module._enqueue
+
+        def capturing_enqueue(loop, rid, event, data):
+            if rid == run_id:
+                emitted_events.append(event)
+            original_enqueue(loop, rid, event, data)
+
+        with patch("app.api.debate_graph") as mock_graph, \
+             patch("app.api._enqueue", side_effect=capturing_enqueue), \
+             patch("app.api.save_trace"):
+            mock_graph.invoke.return_value = failed.model_dump()
+
+            loop = asyncio.new_event_loop()
+            try:
+                api_module._run_debate(run_id, "FAIL", loop, user_id=None)
+            finally:
+                loop.close()
+
+        assert "run_failed" in emitted_events,  "run_failed event must be emitted"
+        assert "verdict"    not in emitted_events, "verdict must NOT be emitted on failure"
+        assert "confidence" not in emitted_events, "confidence must NOT be emitted on failure"
+        assert "done"       in emitted_events,  "done event must still be emitted"

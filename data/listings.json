@@ -1,0 +1,16 @@
+{
+  "_instructions": [
+    "Fill this file manually. Never invent entries.",
+    "Source: NSE IPO page — https://www.nseindia.com/market-data/all-upcoming-ipos",
+    "Source: BSE IPO page — https://www.bseindia.com/markets/PublicIssues/IPOOpenIssues_ipos.aspx",
+    "For US listings: https://stockanalysis.com/ipos/",
+    "",
+    "Each entry must have: name, ticker (if listed), exchange, ipo_date, issue_price,",
+    "  issue_size_cr (crore INR) or issue_size_usd, status, and source_url.",
+    "Remove this _instructions key before the check_data.py script will pass.",
+    "",
+    "How often to update: after each new IPO opens or lists (weekly during active season)."
+  ],
+  "last_updated": null,
+  "listings": []
+}

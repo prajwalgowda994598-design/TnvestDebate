@@ -1,0 +1,27 @@
+{
+  "_instructions": [
+    "Fill this file manually. Never invent entries.",
+    "",
+    "Data sources (publicly disclosed portfolio filings):",
+    "  India (SEBI disclosures):",
+    "    - Mutual fund factsheets: https://www.valueresearchonline.com/funds/selector/",
+    "    - Promoter/FII holdings: Screener.in company page > Shareholding > Quarters",
+    "    - Example: https://www.screener.in/company/TITAN/consolidated/#shareholding",
+    "  US (SEC 13-F filings):",
+    "    - EDGAR full-text search: https://efts.sec.gov/LATEST/search-index?q=%22form+type%22%3A%2213F%22",
+    "    - WhaleWisdom: https://whalewisdom.com/",
+    "",
+    "Each entry must have:",
+    "  name        — investor or fund name",
+    "  slug        — URL-safe identifier (e.g. 'rakesh-jhunjhunwala-estate')",
+    "  quarter     — e.g. 'Q3 FY2024-25 (Dec 2024)'",
+    "  source_url  — exact filing or factsheet URL",
+    "  holdings    — list of {ticker, company, pct_of_portfolio, shares, note}",
+    "    note must say: 'Disclosed holding as of <quarter>. Not a current recommendation.'",
+    "",
+    "Remove this _instructions key before the check_data.py script will pass.",
+    "How often to update: quarterly, after each fund factsheet / 13-F filing."
+  ],
+  "last_updated": null,
+  "investors": []
+}
