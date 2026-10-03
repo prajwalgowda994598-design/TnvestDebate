@@ -3,30 +3,31 @@ app/graph/workflow.py
 ---------------------
 LangGraph StateGraph for the InvestDebate pipeline.
 
-Phase 1 graph — fan-out analyst team:
+Phase 1 graph — sequential specialist analyst chain:
 
   Researcher
-    → FundamentalsAnalyst  ─┐
-    → NewsAnalyst          ─┤ (sequential — LangGraph is sync)
-    → SentimentAnalyst     ─┤
-    → ChartReader          ─┘
-    → Analyst (merge)
+    → FundamentalsAnalyst   (price + fundamental evidence)
+    → NewsAnalyst           (news + filing evidence)
+    → SentimentAnalyst      (headlines only; honest about missing social data)
+    → ChartReader           (pure-Python indicators + optional LLM interpretation)
+    → Analyst (merge)       (synthesises all four briefs into one AnalystBrief)
     → Optimist → Skeptic
     → Optimist-Rebuttal → Skeptic-Rebuttal
     → Judge
     → Fact-Check Gate ──► (failures?) ──► Retry Node ──► Judge
                        └─► (pass / max retries) ──► Confidence → END
 
-Fan-out design
---------------
-LangGraph's StateGraph is synchronous.  True parallelism requires an async
-graph (LangGraph 0.2+) with async node functions, which adds significant
-complexity for free-tier LLMs that benefit from the rate limiter anyway.
-For now the four specialist nodes run sequentially (still faster than a
-single monolithic analyst since each is more focused).
+Sequential design
+-----------------
+The four specialist nodes run one after another in a straight LangGraph edge
+chain.  LangGraph's StateGraph is synchronous — true node parallelism would
+require the async graph API (LangGraph 0.2+) and significantly more complexity.
+Sequential execution is correct and simpler; each specialist node is also faster
+than the old monolithic Analyst because it focuses on a smaller slice of evidence.
 
-Failed branches are recorded in trace and fetch_errors but do NOT abort the
-pipeline.  The Analyst merge node synthesises whatever is available.
+Failed specialist branches are recorded in trace and fetch_errors but do NOT
+abort the pipeline.  The Analyst merge node synthesises whatever is available,
+falling back to raw evidence if all specialist branches failed.
 
 Retry logic
 -----------
@@ -218,7 +219,7 @@ def build_graph() -> StateGraph:
     # Researcher
     graph.add_node("researcher",            run_researcher)
 
-    # Fan-out: four specialist nodes (sequential — all write different state keys)
+    # Specialist chain: four nodes run sequentially, each writing a different state key
     graph.add_node("fundamentals_analyst",  run_fundamentals_analyst)
     graph.add_node("news_analyst",          run_news_analyst)
     graph.add_node("sentiment_analyst",     run_sentiment_analyst)
@@ -241,14 +242,14 @@ def build_graph() -> StateGraph:
 
     # ── Edges ──────────────────────────────────────────────────────────────────
 
-    # Researcher → fan-out (sequential chain)
+    # Researcher → specialist chain (sequential)
     graph.set_entry_point("researcher")
     graph.add_edge("researcher",           "fundamentals_analyst")
     graph.add_edge("fundamentals_analyst", "news_analyst")
     graph.add_edge("news_analyst",         "sentiment_analyst")
     graph.add_edge("sentiment_analyst",    "chart_reader")
 
-    # Fan-out → merge
+    # Specialist chain → merge
     graph.add_edge("chart_reader",         "analyst")
 
     # Debate pipeline

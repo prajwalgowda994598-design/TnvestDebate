@@ -38,14 +38,23 @@ in pure Python · honest evaluation methodology.
  │  │  Researcher │  yfinance · SEC EDGAR · Google News RSS        │
  │  │  (tools)    │  → Evidence Pack (E1, E2, … EN)                │
  │  └──────┬──────┘                                                │
+ │         │  sequential chain (one after another)                  │
+ │  ┌──────▼────────────┐                                          │
+ │  │ FundamentalsAnalst│  price + fundamental evidence → brief    │
+ │  └──────┬────────────┘                                          │
+ │  ┌──────▼────────────┐                                          │
+ │  │   NewsAnalyst     │  news + filing evidence → brief          │
+ │  └──────┬────────────┘                                          │
+ │  ┌──────▼────────────┐                                          │
+ │  │ SentimentAnalyst  │  headlines only → brief + data_note      │
+ │  └──────┬────────────┘                                          │
+ │  ┌──────▼────────────┐                                          │
+ │  │   ChartReader     │  pure-Python indicators → LLM interprets │
+ │  └──────┬────────────┘                                          │
  │         │                                                        │
  │  ┌──────▼──────┐                                                │
- │  │   Analyst   │  reads Evidence Pack → AnalystBrief (cites IDs)│
- │  └──────┬──────┘                                                │
- │         │                                                        │
- │  ┌──────▼──────┐                                                │
- │  │ Chart Reader│  compute_all() in Python → LLM interprets      │
- │  │             │  → adds technical Evidence items + technicals   │
+ │  │   Analyst   │  merges 4 briefs → AnalystBrief (cites IDs)   │
+ │  │  (merge)    │  falls back to raw evidence if all fail        │
  │  └──────┬──────┘                                                │
  │         │                                                        │
  │  ┌──────▼──────┐     ┌─────────────┐                            │
@@ -133,7 +142,7 @@ confidence score is penalised.
 | Backtest-lite evaluation (20 tickers, cutoff simulation) | ✅ Done |
 | Phase 1: FundamentalsAnalyst, NewsAnalyst, SentimentAnalyst agents | ✅ Done |
 | Phase 1: Analyst merge node (synthesis + fallback paths) | ✅ Done |
-| Phase 1: Fan-out workflow (sequential specialist chain) | ✅ Done |
+| Phase 1: Sequential specialist chain in workflow (Fundamentals→News→Sentiment→Chart→Merge) | ✅ Done |
 | Phase 1: LLM rate limiter (token bucket, LLM_RPM=40) + 429 backoff | ✅ Done |
 | Phase 1: SQLite disk cache (stdlib, Python 3.14 compatible, TTL configurable) | ✅ Done |
 | Unit tests — 214 + ~30 Phase 1 tests (run suite to confirm) | 🔶 Partial |
