@@ -125,14 +125,20 @@ class Argument(BaseModel):
 class SubScores(BaseModel):
     """
     Component scores (0–10) used by the Judge and surfaced in the UI.
-    technicals stays 0.0 until Phase 5 (Chart Reader) is built.
+
+    Each field defaults to None.  The Judge sets scores only for dimensions
+    it has real evidence for.  None is rendered as "N/A" in the UI.
+
+    The sentinel 5.0 is still accepted (LLMs may return it for "neutral") but
+    the UI and confidence scorer treat 5.0 the same as a "no opinion" default
+    when the corresponding evidence type is absent from the evidence pack.
     """
 
-    fundamentals: float = 0.0
-    growth: float = 0.0
-    valuation: float = 0.0
-    sentiment: float = 0.0
-    technicals: float = 0.0  # populated in Phase 5
+    fundamentals: Optional[float] = None
+    growth: Optional[float] = None
+    valuation: Optional[float] = None
+    sentiment: Optional[float] = None
+    technicals: Optional[float] = None
 
 
 class JudgeVerdict(BaseModel):
@@ -155,7 +161,7 @@ class ConfidenceBreakdown(BaseModel):
     data_recency_score: float  # 0-1, falls off for stale data
     fact_check_pass_rate: Optional[float]  # None when zero citations checked (N/A)
     argument_gap: float  # how decisively Judge scored one side (0-1)
-    signal_agreement: float  # alignment across fundamentals/news/technicals
+    signal_agreement: Optional[float]  # None when <2 real-data signals (N/A)
     explanation: str  # one sentence: "pulled up by X, pulled down by Y"
 
 

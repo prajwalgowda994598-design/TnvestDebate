@@ -111,9 +111,10 @@ def print_debate(state: GraphState) -> None:
         for r in verdict.key_risks:
             print(f"    ⚠ {r}")
         ss = verdict.sub_scores
+        def _fmt(v): return f"{v:.1f}" if v is not None else "N/A"
         print(
-            f"\n  Sub-scores  fundamentals={ss.fundamentals}  growth={ss.growth}  "
-            f"valuation={ss.valuation}  sentiment={ss.sentiment}  technicals={ss.technicals}"
+            f"\n  Sub-scores  fundamentals={_fmt(ss.fundamentals)}  growth={_fmt(ss.growth)}  "
+            f"valuation={_fmt(ss.valuation)}  sentiment={_fmt(ss.sentiment)}  technicals={_fmt(ss.technicals)}"
         )
     else:
         print("\n[Verdict]  not produced")

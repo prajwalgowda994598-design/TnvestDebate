@@ -13,6 +13,8 @@ LLM_MODEL_REASONING   Structured-argument model.  Falls back to OPENROUTER_MODEL
 LLM_RPM               Max requests per minute across all callers (default: 40).
 LLM_CONCURRENCY       Max concurrent in-flight calls (default: 4).
 LLM_CACHE_TTL_SEC     Cache TTL in seconds (default: 3600 = 1 h).  Set 0 to disable.
+LLM_TIMEOUT_SEC       Per-call HTTP timeout in seconds (default: 45).
+                      Increase for slow providers; decrease to fail fast on free tiers.
 
 Rate limiter
 ------------
@@ -51,7 +53,8 @@ log = logging.getLogger(__name__)
 MAX_RETRIES = 2          # Pydantic-validation retries per call
 MAX_BACKOFF_RETRIES = 3  # 429 backoff retries per attempt
 BACKOFF_BASE_SEC    = 2  # seconds before first backoff
-BACKOFF_CAP_SEC     = 60 # maximum backoff sleep
+BACKOFF_CAP_SEC     = 20 # maximum backoff sleep (reduced: free tier hangs → fail fast)
+LLM_TIMEOUT_SEC     = int(os.getenv("LLM_TIMEOUT_SEC", "45"))  # per-call HTTP timeout
 
 # ── Provider configuration ─────────────────────────────────────────────────────
 
@@ -179,6 +182,7 @@ if _api_key:
     _base_kwargs: dict = {
         "api_key":  _api_key,
         "base_url": LLM_BASE_URL,
+        "timeout":  LLM_TIMEOUT_SEC,
         "default_headers": {
             "HTTP-Referer": "http://localhost:8000",
             "X-Title":      "InvestDebate",

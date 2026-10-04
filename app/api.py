@@ -256,6 +256,16 @@ async def analyze(
     ticker = req.ticker.strip().upper()
     if not ticker:
         raise HTTPException(status_code=400, detail="ticker must not be empty")
+    # Auto-append .NS for bare NSE tickers (no existing exchange suffix).
+    # Users typing TATAMOTORS, RELIANCE, INFY etc. will get the correct yfinance symbol.
+    if "." not in ticker and not ticker.startswith("^"):
+        import yfinance as _yf
+        try:
+            _hist = _yf.Ticker(ticker).history(period="5d", auto_adjust=True)
+        except Exception:
+            _hist = None
+        if _hist is None or (hasattr(_hist, "empty") and _hist.empty):
+            ticker = ticker + ".NS"
 
     # Extract user_id so the run can be saved against the owner.
     user_id: Optional[int] = user["id"] if user else None

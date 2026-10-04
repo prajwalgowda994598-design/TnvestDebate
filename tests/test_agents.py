@@ -83,7 +83,7 @@ def _mock_verdict() -> JudgeVerdict:
         bear_points=["High P/E (E3)", "Debt load (E2)", "Slowing growth (E1)"],
         key_risks=["Valuation compression if growth slows"],
         sub_scores=SubScores(
-            fundamentals=6.0, growth=7.0, valuation=4.0, sentiment=5.0, technicals=5.0
+            fundamentals=6.0, growth=7.0, valuation=4.0, sentiment=5.0, technicals=None
         ),
     )
 
@@ -282,7 +282,7 @@ class TestRunJudge:
 
         ss = result["verdict"].sub_scores
         for score in [ss.fundamentals, ss.growth, ss.valuation, ss.sentiment, ss.technicals]:
-            assert 0 <= score <= 10
+            assert score is None or (0 <= score <= 10)
 
 
 # ── Workflow smoke test ────────────────────────────────────────────────────────

@@ -40,9 +40,13 @@ Rules:
 - Default to HOLD when in doubt. A HOLD with honest reasoning is better than
   a forced BUY or AVOID.
 - Sub-scores are 0–10. Score 5 for average/neutral, higher for clear positives,
-  lower for clear negatives.
-- technicals: use the technical summary provided. Score > 5 if bullish bias,
-  < 5 if bearish bias, 5.0 if neutral or if no technicals are available.
+  lower for clear negatives. OMIT (set to null/None) any sub-score dimension
+  for which you have NO underlying data — do not assign 0 just because data
+  is missing. Specifically:
+    * fundamentals, growth, valuation: omit if no price or fundamental evidence.
+    * sentiment: omit if no news evidence.
+    * technicals: omit if no technical summary is available; set to 5.0 only if
+      the summary explicitly says neutral.
 - bull_points and bear_points must each contain exactly 3 items.
 - key_risks must contain 1–3 items.
 - reasoning must be 2–4 sentences.
@@ -74,7 +78,7 @@ def run_judge(state: GraphState) -> dict:
     bear_claims = "\n".join(f"- {c}" for c in (bear.claims if bear else []))
     bear_rebuttal = bear.rebuttal if bear else "N/A"
     brief = state.analyst_brief
-    technicals = state.technicals or "Technical analysis not available (score technicals as 5.0)."
+    technicals = state.technicals or "Technical analysis not available — omit technicals sub-score (set to null)."
 
     # If this is a retry, inject the specific fact-check failures so the
     # Judge knows exactly which citations to fix.

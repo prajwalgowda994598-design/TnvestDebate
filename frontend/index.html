@@ -1191,10 +1191,14 @@ function renderVerdict(v) {
   const ssEl = document.getElementById("subScores");
   [["Fundamentals", ss.fundamentals], ["Growth", ss.growth], ["Valuation", ss.valuation],
    ["Sentiment",    ss.sentiment],    ["Technicals", ss.technicals]].forEach(([label, val]) => {
-    if (val == null) return;
     const pill = document.createElement("span");
-    pill.className   = "subscore-pill";
-    pill.textContent = label + ": " + Number(val).toFixed(1) + " / 10";
+    pill.className = "subscore-pill";
+    if (val == null) {
+      pill.textContent = label + ": N/A";
+      pill.style.opacity = "0.45";
+    } else {
+      pill.textContent = label + ": " + Number(val).toFixed(1) + " / 10";
+    }
     ssEl.appendChild(pill);
   });
 
@@ -1305,8 +1309,21 @@ function renderTraceEntry(entry) {
 // ── Render fetch errors ───────────────────────────────────────────────────────
 function renderErrors(errors) {
   if (!errors || !errors.length) return;
-  const ul = document.getElementById("errorsList");
+  // Collapse repeated "fundamental 'X' not available for TICKER" lines into one.
+  const fundPattern = /^fundamental '([^']+)' not available for (.+)$/;
+  const fundGroups  = {};   // ticker → count
+  const other       = [];
   errors.forEach(e => {
+    const m = e.match(fundPattern);
+    if (m) { const key = m[2]; fundGroups[key] = (fundGroups[key] || 0) + 1; }
+    else    { other.push(e); }
+  });
+  const collapsed = [...other];
+  Object.entries(fundGroups).forEach(([ticker, n]) => {
+    collapsed.push(`${n} fundamental field${n > 1 ? "s" : ""} not available for ${ticker}`);
+  });
+  const ul = document.getElementById("errorsList");
+  collapsed.forEach(e => {
     const li = document.createElement("li"); li.textContent = e; ul.appendChild(li);
   });
   show(errorsCard);
@@ -1362,7 +1379,9 @@ async function startAnalysis() {
     // Named SSE "error" event = fetch warnings list from the server
     try { const d = JSON.parse(e.data); renderErrors(Array.isArray(d) ? d : [String(d)]); } catch (_) {}
   });
+  let streamDone = false;
   evtSource.addEventListener("done", () => {
+    streamDone = true;
     evtSource.close(); currentEvtSource = null;
     analyzeBtn.disabled = false;
     // Only overwrite status with "complete" if a run_failed wasn't already shown
@@ -1371,9 +1390,10 @@ async function startAnalysis() {
     }
   });
   // onerror fires both for true disconnects AND for the natural close after "done".
-  // CLOSING (2) means the browser closed the connection intentionally — not an error.
+  // Guard with streamDone so we never show an error after a clean finish.
   evtSource.onerror = () => {
-    if (evtSource.readyState === EventSource.CLOSED) return;   // natural close — ignore
+    if (streamDone) return;                                     // clean close after "done"
+    if (evtSource.readyState === EventSource.CLOSED) return;   // already closed — ignore
     if (evtSource.readyState === EventSource.CONNECTING) return; // auto-reconnect — ignore
     setStatus("Stream disconnected — check the server.", "error");
     evtSource.close(); analyzeBtn.disabled = false;

@@ -393,7 +393,7 @@ class TestPhase1Workflow:
             key_risks=["Valuation compression (E1)"],
             sub_scores=SubScores(
                 fundamentals=6.0, growth=7.0, valuation=4.0,
-                sentiment=5.0, technicals=5.0,
+                sentiment=5.0, technicals=None,
             ),
         )
 

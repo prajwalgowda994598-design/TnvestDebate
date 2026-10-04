@@ -145,7 +145,7 @@ confidence score is penalised.
 | Phase 1: Sequential specialist chain in workflow (Fundamentals→News→Sentiment→Chart→Merge) | ✅ Done |
 | Phase 1: LLM rate limiter (token bucket, LLM_RPM=40) + 429 backoff | ✅ Done |
 | Phase 1: SQLite disk cache (stdlib, Python 3.14 compatible, TTL configurable) | ✅ Done |
-| Unit tests — 214 + ~30 Phase 1 tests (run suite to confirm) | 🔶 Partial |
+| Unit tests — 218 passing | ✅ Done |
 | NSE/BSE filings | ❌ Not done |
 
 ---
@@ -255,53 +255,62 @@ python evals/backtest_lite.py
 investdebate/
 ├── app/
 │   ├── agents/
-│   │   ├── researcher.py     Fetches → Evidence Pack
-│   │   ├── analyst.py        Brief with cited IDs
-│   │   ├── chart_reader.py   Indicators in code → LLM interprets
-│   │   ├── optimist.py       Bull case + rebuttal
-│   │   ├── skeptic.py        Bear case + rebuttal
-│   │   └── judge.py          BUY/HOLD/AVOID + sub-scores
+│   │   ├── researcher.py       Fetches → Evidence Pack
+│   │   ├── fundamentals.py     Phase 1: price + fundamental evidence → brief
+│   │   ├── news_analyst.py     Phase 1: news + filing evidence → brief
+│   │   ├── sentiment.py        Phase 1: headlines → brief + data_note
+│   │   ├── analyst.py          Merge node: synthesis of specialist briefs
+│   │   ├── chart_reader.py     Indicators in code → LLM interprets
+│   │   ├── optimist.py         Bull case + rebuttal
+│   │   ├── skeptic.py          Bear case + rebuttal
+│   │   └── judge.py            BUY/HOLD/AVOID + sub-scores
 │   ├── graph/
-│   │   ├── state.py          All Pydantic v2 models (GraphState, Evidence, …)
-│   │   └── workflow.py       LangGraph graph: 10 nodes, conditional retry
+│   │   ├── state.py            All Pydantic v2 models (GraphState, Evidence, …)
+│   │   └── workflow.py         LangGraph graph: 13 nodes, conditional retry
 │   ├── tools/
-│   │   ├── market_data.py    yfinance: prices + fundamentals
-│   │   ├── edgar.py          SEC EDGAR 10-K/10-Q (US only)
-│   │   ├── news.py           Google News RSS + Python dedup
-│   │   └── indicators.py     Pure-Python: SMA, EMA, RSI, MACD, BB, vol, drawdown
+│   │   ├── market_data.py      yfinance: prices + fundamentals
+│   │   ├── edgar.py            SEC EDGAR 10-K/10-Q (US only)
+│   │   ├── news.py             Google News RSS + Python dedup
+│   │   ├── listings.py         Reads data/listings.json and data/investors.json
+│   │   ├── market.py           yfinance watchlist snapshot
+│   │   └── indicators.py       Pure-Python: SMA, EMA, RSI, MACD, BB, vol, drawdown
 │   ├── verify/
-│   │   ├── fact_check.py     Deterministic ID + numeric checker
-│   │   └── confidence.py     Heuristic 0-100 score
-│   ├── llm.py                OpenRouter client, structured JSON, Pydantic retry
-│   ├── api.py                FastAPI: POST /analyze, GET /trace, GET /stream, auth routes
-│   ├── auth.py               JWT creation/verification + Google ID-token validation
-│   └── scheduler.py          APScheduler: weekly listings + investors refresh
+│   │   ├── fact_check.py       Deterministic ID + numeric checker
+│   │   └── confidence.py       Heuristic 0-100 score
+│   ├── llm.py                  Provider-agnostic LLM client; rate limiter + disk cache
+│   ├── api.py                  FastAPI: POST /analyze, GET /stream, /market/*, /auth/*
+│   ├── auth.py                 JWT creation/verification + Google ID-token validation
+│   └── scheduler.py            APScheduler: Mon–Fri 16:00 IST market snapshot
 ├── frontend/
-│   ├── index.html            Single-page app — landing + auth + debate UI
-│   └── dashboard.html        Admin/stats dashboard
+│   ├── index.html              SPA — landing section + auth + debate UI + ticker prefill
+│   └── dashboard.html          Market overview dashboard (listings + investor holdings)
 ├── data/
-│   ├── listings.json         IPO listings (populate manually — see below)
-│   └── investors.json        Investor holdings (populate manually — see below)
+│   ├── listings.json           IPO listings (populate manually — see below)
+│   └── investors.json          Investor holdings (populate manually — see below)
 ├── scripts/
-│   └── check_data.py         Validates listings.json and investors.json
-├── tests/                    159 unit tests, all network calls mocked
-│   ├── test_market_data.py
-│   ├── test_edgar.py
-│   ├── test_news.py
+│   └── check_data.py           Validates listings.json and investors.json
+├── tests/                      218 unit tests, all network calls mocked
+│   ├── conftest.py             autouse: no_real_env, disable_llm_cache, block_network
 │   ├── test_agents.py
-│   ├── test_fact_check.py
-│   ├── test_chart_reader.py
-│   ├── test_indicators.py
 │   ├── test_api.py
 │   ├── test_auth.py
-│   └── test_backtest.py
+│   ├── test_backtest.py
+│   ├── test_chart_reader.py
+│   ├── test_edgar.py
+│   ├── test_fact_check.py
+│   ├── test_indicators.py
+│   ├── test_llm.py
+│   ├── test_market.py
+│   ├── test_market_data.py
+│   ├── test_news.py
+│   └── test_phase1_agents.py   Phase 1: 30 tests for specialist agents
 ├── evals/
-│   ├── backtest_lite.py      Evaluation script
-│   └── results/              Generated JSON results (not committed)
-├── demo_phase1.py            Data layer demo (no API key needed)
-├── demo_phase2.py            Full debate demo
-├── run_server.py             uvicorn entry point
-├── .env.example              Secret template
+│   ├── backtest_lite.py        Evaluation script
+│   └── results/                Generated JSON results (not committed)
+├── demo_phase1.py              Data layer demo (no API key needed)
+├── demo_phase2.py              Full debate demo
+├── run_server.py               uvicorn entry point
+├── .env.example                Secret template
 ├── requirements.txt
 └── README.md
 ```
@@ -486,8 +495,8 @@ vars):
 ```env
 LLM_BASE_URL=https://openrouter.ai/api/v1
 LLM_API_KEY=sk-or-v1-your-key-here
-LLM_MODEL_FAST=mistralai/mistral-7b-instruct:free
-LLM_MODEL_REASONING=mistralai/mistral-7b-instruct:free
+LLM_MODEL_FAST=deepseek/deepseek-chat:free
+LLM_MODEL_REASONING=deepseek/deepseek-chat:free
 ```
 
 Get a free key at <https://openrouter.ai> → Keys → Create key.

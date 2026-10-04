@@ -222,7 +222,7 @@ class TestRunSingle:
         )
         confidence = ConfidenceBreakdown(
             score=72, evidence_coverage=0.9, data_recency_score=1.0,
-            fact_check_pass_rate=1.0, argument_gap=0.3, signal_agreement=1.0,
+            fact_check_pass_rate=1.0, argument_gap=0.3, signal_agreement=None,
             explanation="Strong coverage.",
         )
         trace = [

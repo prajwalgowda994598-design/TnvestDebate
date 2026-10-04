@@ -46,7 +46,7 @@ def _mock_final_state(ticker: str = "TEST", run_id: str = "test-run-id") -> Grap
         key_risks=["Macro risk (E1)"],
         sub_scores=SubScores(
             fundamentals=6.0, growth=7.0, valuation=4.0,
-            sentiment=5.0, technicals=5.0,
+            sentiment=5.0, technicals=None,
         ),
     )
     confidence = ConfidenceBreakdown(
@@ -55,7 +55,7 @@ def _mock_final_state(ticker: str = "TEST", run_id: str = "test-run-id") -> Grap
         data_recency_score=1.0,
         fact_check_pass_rate=1.0,
         argument_gap=0.15,
-        signal_agreement=0.5,
+        signal_agreement=None,
         explanation="Pulled up by strong fact-check rate.",
     )
     from app.graph.state import AgentCall, AnalystBrief
