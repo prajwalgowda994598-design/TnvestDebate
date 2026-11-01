@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from datetime import date
 from typing import Optional
 
@@ -103,6 +104,7 @@ def fetch_filing_excerpts(
     Each excerpt: {"date": date, "form": str, "text": str}
     errors: list of human-readable failure descriptions.
     """
+    t0 = time.perf_counter()
     errors: list[str] = []
 
     if _is_indian_ticker(ticker):
@@ -110,16 +112,22 @@ def fetch_filing_excerpts(
             f"EDGAR filings skipped for {ticker}: Indian tickers (.NS/.BO) "
             "are not listed on SEC EDGAR."
         )
+        elapsed = time.perf_counter() - t0
+        print(f"[timing] fetch_filing_excerpts({ticker}) skipped: {elapsed:.1f}s")
         return [], errors
 
     cik, err = _get_cik(ticker)
     if err:
         errors.append(err)
+        elapsed = time.perf_counter() - t0
+        print(f"[timing] fetch_filing_excerpts({ticker}) failed: {elapsed:.1f}s")
         return [], errors
 
     filing_url, err = _get_recent_filing_url(cik, form)
     if err:
         errors.append(err)
+        elapsed = time.perf_counter() - t0
+        print(f"[timing] fetch_filing_excerpts({ticker}) failed: {elapsed:.1f}s")
         return [], errors
 
     try:
@@ -150,8 +158,12 @@ def fetch_filing_excerpts(
         if not excerpts:
             errors.append(f"EDGAR {form} document was empty after parsing for {ticker}")
 
+        elapsed = time.perf_counter() - t0
+        print(f"[timing] fetch_filing_excerpts({ticker}): {elapsed:.1f}s")
         return excerpts, errors
 
     except Exception as exc:
         errors.append(f"EDGAR document fetch failed for {ticker}: {exc}")
+        elapsed = time.perf_counter() - t0
+        print(f"[timing] fetch_filing_excerpts({ticker}) failed: {elapsed:.1f}s")
         return [], errors

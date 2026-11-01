@@ -25,7 +25,7 @@ from app.llm import REASONING_MODEL, call_structured, reasoning_client
 log = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """\
-You are a fundamental equity analyst. You receive a list of price and
+You are a fundamental equity analyst covering Indian stocks (NSE/BSE). You receive a list of price and
 financial data evidence items for a publicly traded company.
 
 Your job: produce a structured brief focused on valuation, growth,
@@ -39,6 +39,9 @@ Rules:
 - Be specific: quote actual numbers (P/E, margin %, growth %) from evidence.
 - If data is thin, be conservative and list gaps honestly.
 - Focus ONLY on fundamentals — ignore news and sentiment.
+- Express monetary values in ₹ (rupees) using lakh/crore conventions:
+  1 lakh = ₹1,00,000; 1 crore = ₹1,00,00,000.
+  Example: "Market Cap: ₹12.5 lakh cr" or "Revenue: ₹85,000 cr".
 """
 
 
@@ -78,6 +81,9 @@ def run_fundamentals_analyst(state: GraphState) -> dict:
 
     evidence_text = _filter_evidence(state)
     n_items = sum(1 for ev in state.evidence_pack if ev.type in ("price", "fundamental"))
+    
+    # Track reachable sources
+    reachable = list(set(ev.type for ev in state.evidence_pack if ev.type in ("price", "fundamental")))
 
     user_prompt = (
         f"Company ticker: {state.ticker}\n\n"
@@ -92,6 +98,7 @@ def run_fundamentals_analyst(state: GraphState) -> dict:
         system_prompt=SYSTEM_PROMPT,
         user_prompt=user_prompt,
         response_model=FundamentalsBrief,
+        step_name="FundamentalsAnalyst",
     )
 
     if err_msg:
@@ -121,4 +128,5 @@ def run_fundamentals_analyst(state: GraphState) -> dict:
         "fundamentals_brief": brief,
         "fetch_errors": errors,
         "trace": state.trace + [trace_entry],
+        "reachable_sources": {**state.reachable_sources, "FundamentalsAnalyst": reachable},
     }

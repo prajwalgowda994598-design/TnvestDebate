@@ -10,10 +10,11 @@ LLM_BASE_URL          Base URL for the OpenAI-compatible API.
 LLM_API_KEY           API key.  Falls back to OPENROUTER_API_KEY.
 LLM_MODEL_FAST        Fast/lightweight model.  Falls back to OPENROUTER_MODEL_FAST.
 LLM_MODEL_REASONING   Structured-argument model.  Falls back to OPENROUTER_MODEL_REASONING.
+FALLBACK_MODEL        Fallback model name if all retries fail.
 LLM_RPM               Max requests per minute across all callers (default: 40).
 LLM_CONCURRENCY       Max concurrent in-flight calls (default: 4).
 LLM_CACHE_TTL_SEC     Cache TTL in seconds (default: 3600 = 1 h).  Set 0 to disable.
-LLM_TIMEOUT_SEC       Per-call HTTP timeout in seconds (default: 45).
+LLM_TIMEOUT_SEC       Per-call HTTP timeout in seconds (default: 40).
                       Increase for slow providers; decrease to fail fast on free tiers.
 
 Rate limiter
@@ -36,6 +37,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import time
 import threading
@@ -54,7 +56,17 @@ MAX_RETRIES = 2          # Pydantic-validation retries per call
 MAX_BACKOFF_RETRIES = 3  # 429 backoff retries per attempt
 BACKOFF_BASE_SEC    = 2  # seconds before first backoff
 BACKOFF_CAP_SEC     = 20 # maximum backoff sleep (reduced: free tier hangs → fail fast)
-LLM_TIMEOUT_SEC     = int(os.getenv("LLM_TIMEOUT_SEC", "45"))  # per-call HTTP timeout
+LLM_TIMEOUT_SEC     = int(os.getenv("LLM_TIMEOUT_SEC", "40"))  # per-call HTTP timeout
+
+
+class MalformedResponseError(Exception):
+    """Raised when LLM response structure is invalid (missing choices, content, etc.)."""
+    pass
+
+
+class LLMEmptyResponseError(Exception):
+    """Raised when LLM response is None, has no choices, or has empty content."""
+    pass
 
 # ── Provider configuration ─────────────────────────────────────────────────────
 
@@ -69,6 +81,7 @@ REASONING_MODEL: str = (
     os.getenv("LLM_MODEL_REASONING")
     or os.getenv("OPENROUTER_MODEL_REASONING", "mistralai/mistral-7b-instruct:free")
 )
+FALLBACK_MODEL: str = os.getenv("FALLBACK_MODEL", "")
 
 # ── Rate limiter — token bucket ────────────────────────────────────────────────
 
@@ -199,6 +212,38 @@ else:
 T = TypeVar("T", bound=BaseModel)
 
 
+def _unsupported_json_mode(exc: Exception) -> bool:
+    """True when the provider rejected response_format/structured outputs."""
+    msg = str(exc).lower()
+    return (
+        "structured-output" in msg
+        or "response_format" in msg
+        or "does not support feature" in msg
+    )
+
+
+def _extract_json(raw: str) -> str:
+    """Strip markdown code fences some models wrap around their JSON."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[A-Za-z0-9_+-]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def _is_retryable_error(msg: str) -> bool:
+    """Transient errors worth retrying: 503, 429, timeout, connection drops."""
+    low = msg.lower()
+    return (
+        "429" in msg
+        or "rate limit" in low
+        or "503" in msg
+        or "timeout" in low
+        or "timed out" in low
+        or "connection" in low
+    )
+
+
 # ── Core call with rate limiting + 429 backoff ─────────────────────────────────
 
 def _call_once(
@@ -206,36 +251,69 @@ def _call_once(
     model: str,
     messages: list[dict],
     temperature: float,
+    json_format: bool = True,
 ) -> str:
     """
     Make a single chat-completion call, respecting the token bucket and
     concurrency cap.  Retries up to MAX_BACKOFF_RETRIES times on HTTP 429.
     Returns the raw content string.  Raises on all other errors.
+
+    json_format=False omits response_format={"type": "json_object"} for
+    fallback models that do not support structured outputs.
     """
     for backoff_attempt in range(MAX_BACKOFF_RETRIES + 1):
         _rate_limiter.acquire()
         with _concurrency:
             try:
-                resp = client.chat.completions.create(
+                kwargs: dict = dict(
                     model=model,
                     messages=messages,
                     temperature=temperature,
                     max_tokens=2048,
-                    response_format={"type": "json_object"},
                 )
-                return resp.choices[0].message.content.strip()
+                if json_format:
+                    kwargs["response_format"] = {"type": "json_object"}
+                resp = client.chat.completions.create(**kwargs)
+                # Guard against malformed/empty responses
+                if not resp or not getattr(resp, "choices", None):
+                    raise LLMEmptyResponseError("LLM response missing 'choices'")
+                if not resp.choices:
+                    raise LLMEmptyResponseError("LLM response has empty 'choices'")
+                choice = resp.choices[0]
+                if not getattr(choice, "message", None):
+                    raise LLMEmptyResponseError("LLM response choice missing 'message'")
+                content = choice.message.content
+                if content is None:
+                    raise LLMEmptyResponseError("LLM response message content is None")
+                content = content.strip()
+                if not content:
+                    raise LLMEmptyResponseError("LLM response message content is empty")
+                return content
             except Exception as exc:
                 msg = str(exc)
-                is_rate_limit = "429" in msg or "rate limit" in msg.lower()
-                if is_rate_limit and backoff_attempt < MAX_BACKOFF_RETRIES:
+                if _is_retryable_error(msg) and backoff_attempt < MAX_BACKOFF_RETRIES:
                     sleep_sec = min(BACKOFF_CAP_SEC, BACKOFF_BASE_SEC * (2 ** backoff_attempt))
+                    if "429" in msg or "rate limit" in msg.lower():
+                        reason = "rate-limited"
+                    elif "503" in msg:
+                        reason = "503"
+                    elif "connection" in msg.lower():
+                        reason = "connection error"
+                    else:
+                        reason = "timeout"
                     log.warning(
-                        "LLM 429 rate-limited (attempt %d/%d); sleeping %ss",
-                        backoff_attempt + 1, MAX_BACKOFF_RETRIES, sleep_sec,
+                        "LLM %s (attempt %d/%d); sleeping %ss",
+                        reason, backoff_attempt + 1, MAX_BACKOFF_RETRIES, sleep_sec,
                     )
                     time.sleep(sleep_sec)
                     continue
-                raise  # non-429, or exhausted backoff retries
+                # Re-raise LLMEmptyResponseError as-is for the outer retry loop
+                if isinstance(exc, LLMEmptyResponseError):
+                    raise
+                log.warning("LLM call failed (shape: %s): %s", type(resp).__name__ if 'resp' in locals() else "no_response", exc)
+                raise  # non-retryable, or exhausted backoff retries
+
+    raise LLMEmptyResponseError("LLM call failed after backoff retries")
 
 
 # ── Public: structured call with Pydantic validation ──────────────────────────
@@ -247,6 +325,7 @@ def call_structured(
     user_prompt: str,
     response_model: Type[T],
     temperature: float = 0.2,
+    step_name: str = "",
 ) -> tuple[Optional[T], Optional[str]]:
     """
     Call the LLM and parse the response into `response_model`.
@@ -256,11 +335,16 @@ def call_structured(
 
     - Successful validated outputs are cached (TTL = LLM_CACHE_TTL_SEC).
     - Errors are never cached.
-    - Rate limiter and 429 backoff are applied inside _call_once.
+    - Rate limiter and 429/503/timeout backoff are applied inside _call_once.
+    - Retries on LLMEmptyResponseError, 503, 429, timeout up to 2 times with backoff (2s, 5s).
+    - Falls back to FALLBACK_MODEL env var if all retries fail.
     """
+    step = step_name or response_model.__name__
     schema_str = json.dumps(response_model.model_json_schema(), indent=2)
     last_error: str = "unknown error"
+    attempt = 0
 
+    # First, try the primary model with retries
     for attempt in range(MAX_RETRIES + 1):
         try:
             if attempt == 0:
@@ -296,9 +380,12 @@ def call_structured(
             else:
                 ck = None
 
+            t0 = time.perf_counter()
             raw  = _call_once(client, model, messages, temperature)
-            data = json.loads(raw)
+            data = json.loads(_extract_json(raw), strict=False)
             result = response_model.model_validate(data)
+            elapsed = time.perf_counter() - t0
+            print(f"[timing] {step}: {elapsed:.1f}s")
 
             # Cache the validated result
             if ck is not None:
@@ -306,13 +393,103 @@ def call_structured(
 
             return result, None
 
-        except (json.JSONDecodeError, ValidationError) as exc:
+        except (json.JSONDecodeError, ValidationError, MalformedResponseError) as exc:
             last_error = str(exc)
             log.warning(
                 "call_structured attempt %d/%d validation failed for %s: %s",
                 attempt + 1, MAX_RETRIES + 1, response_model.__name__, last_error,
             )
+        except LLMEmptyResponseError as exc:
+            elapsed = time.perf_counter() - t0 if 't0' in locals() else 0
+            last_error = str(exc)
+            log.warning(
+                "call_structured attempt %d/%d empty response for %s: %s",
+                attempt + 1, MAX_RETRIES + 1, response_model.__name__, last_error,
+            )
+            print(f"[timing] {step} empty response (attempt {attempt+1}/{MAX_RETRIES+1}): {elapsed:.1f}s")
         except Exception as exc:
+            elapsed = time.perf_counter() - t0 if 't0' in locals() else 0
+            msg = str(exc)
+            if _is_retryable_error(msg):
+                last_error = msg
+                if attempt < MAX_RETRIES:
+                    log.warning(
+                        "call_structured attempt %d/%d retryable error for %s: %s",
+                        attempt + 1, MAX_RETRIES + 1, response_model.__name__, last_error,
+                    )
+                    print(f"[timing] {step} retryable error (attempt {attempt+1}/{MAX_RETRIES+1}): {elapsed:.1f}s")
+                    # Wait before retry: 2s, then 5s
+                    sleep_sec = 2 if attempt == 0 else 5
+                    time.sleep(sleep_sec)
+                    continue
+                # Retries exhausted on a retryable error → fall through to the
+                # FALLBACK_MODEL block below instead of returning early.
+                print(f"[timing] {step} retryable error, retries exhausted (attempt {attempt+1}/{MAX_RETRIES+1}): {elapsed:.1f}s")
+                break
+            print(f"[timing] {step} failed (attempt {attempt+1}/{MAX_RETRIES+1}): {elapsed:.1f}s")
             return None, f"LLM call failed: {exc}"
 
+    # All primary model retries exhausted — try fallback model if configured
+    if FALLBACK_MODEL and FALLBACK_MODEL != model:
+        log.warning(
+            "All retries exhausted for %s, trying fallback model: %s",
+            model, FALLBACK_MODEL
+        )
+        try:
+            t0 = time.perf_counter()
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user",   "content": (
+                    f"{user_prompt}\n\n"
+                    f"Respond with ONLY valid JSON matching this schema:\n{schema_str}"
+                )},
+            ]
+
+            def _fallback_once() -> str:
+                """One fallback attempt: JSON mode → no JSON mode → one empty-retry."""
+                try:
+                    return _call_once(client, FALLBACK_MODEL, messages, temperature)
+                except Exception as exc:
+                    if not _unsupported_json_mode(exc):
+                        raise
+                # Fallback model rejects response_format — retry without it;
+                # the prompt still demands strict JSON.
+                log.warning(
+                    "Fallback model %s does not support response_format; retrying without JSON mode",
+                    FALLBACK_MODEL,
+                )
+                try:
+                    return _call_once(
+                        client, FALLBACK_MODEL, messages, temperature, json_format=False
+                    )
+                except LLMEmptyResponseError:
+                    # Free-tier models intermittently return content=None — one more try.
+                    return _call_once(
+                        client, FALLBACK_MODEL, messages, temperature, json_format=False
+                    )
+
+            try:
+                raw    = _fallback_once()
+                data   = json.loads(_extract_json(raw), strict=False)
+                result = response_model.model_validate(data)
+            except (json.JSONDecodeError, ValidationError, LLMEmptyResponseError):
+                # Truncated / garbled output from a free model — one more full try.
+                log.warning(
+                    "Fallback model %s returned unparseable output; retrying", FALLBACK_MODEL
+                )
+                raw    = _fallback_once()
+                data   = json.loads(_extract_json(raw), strict=False)
+                result = response_model.model_validate(data)
+
+            elapsed = time.perf_counter() - t0
+            print(f"[timing] {step} (fallback {FALLBACK_MODEL}): {elapsed:.1f}s")
+            return result, None
+        except Exception as exc:
+            elapsed = time.perf_counter() - t0 if 't0' in locals() else 0
+            print(f"[timing] {step} fallback failed: {elapsed:.1f}s")
+            log.warning("Fallback model %s failed: %s", FALLBACK_MODEL, exc)
+            return None, f"Max retries exceeded for {response_model.__name__}: {last_error}; fallback also failed: {exc}"
+
+    elapsed = time.perf_counter() - t0 if 't0' in locals() else 0
+    print(f"[timing] {step} max retries exceeded: {elapsed:.1f}s")
     return None, f"Max retries exceeded for {response_model.__name__}: {last_error}"

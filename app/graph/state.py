@@ -206,3 +206,9 @@ class GraphState(BaseModel):
     trace: list[AgentCall] = Field(default_factory=list)
     fetch_errors: list[str] = Field(default_factory=list)
     # ^ graceful-degrade log: records what could NOT be fetched
+    # Track which agents failed (for partial-debate banner & confidence penalty)
+    failed_agents: list[str] = Field(default_factory=list)
+
+    # Track data source reachability per analyst agent
+    # Key = agent name, Value = list of data source types that were reachable
+    reachable_sources: dict[str, list[str]] = Field(default_factory=dict)

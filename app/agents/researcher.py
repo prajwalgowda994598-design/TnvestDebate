@@ -20,7 +20,6 @@ from typing import Any
 
 from app.graph.state import AgentCall, Evidence, GraphState
 from app.llm import FAST_MODEL, fast_client
-from app.tools.edgar import fetch_filing_excerpts
 from app.tools.market_data import fetch_fundamentals, fetch_price_history
 from app.tools.news import fetch_headlines
 
@@ -237,25 +236,10 @@ def run_researcher(state: GraphState) -> dict:
             description=f"Headline: {h['title'][:60]}",
         )
 
-    # ── 4. EDGAR filing excerpts ──────────────────────────────────────────────
-    excerpts, edgar_errors = fetch_filing_excerpts(ticker, form="10-K")
-    fetch_errors.extend(edgar_errors)
-
-    for ex in excerpts:
-        builder.add(
-            type="filing",
-            source="SEC EDGAR",
-            date_val=ex["date"],
-            value_or_text=ex["text"],
-            unit=None,
-            description=f"{ex['form']} excerpt",
-        )
-
     # ── Trace entry ───────────────────────────────────────────────────────────
     n_price = sum(1 for e in builder.items if e.type == "price")
     n_fund = sum(1 for e in builder.items if e.type == "fundamental")
     n_news = sum(1 for e in builder.items if e.type == "news")
-    n_file = sum(1 for e in builder.items if e.type == "filing")
 
     trace_entry = AgentCall(
         agent="Researcher",
@@ -263,7 +247,7 @@ def run_researcher(state: GraphState) -> dict:
         input_summary=f"ticker={ticker}",
         output_summary=(
             f"Evidence pack: {len(builder.items)} items "
-            f"(price={n_price}, fundamental={n_fund}, news={n_news}, filing={n_file}). "
+            f"(price={n_price}, fundamental={n_fund}, news={n_news}). "
             f"fetch_errors={len(fetch_errors)}"
         ),
         retry_number=0,

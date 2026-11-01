@@ -156,6 +156,7 @@ def run_analyst(state: GraphState) -> dict:
         system_prompt=system,
         user_prompt=user_prompt,
         response_model=AnalystBrief,
+        step_name="Analyst",
     )
 
     if err_msg:

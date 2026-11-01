@@ -102,10 +102,12 @@ in pure Python · honest evaluation methodology.
 
 ### Anti-hallucination mechanism
 Every agent may **only cite facts by Evidence ID** (`E1`, `E12`, …).
-The Fact-Check Gate verifies every cited ID exists and every quoted number
-matches the evidence value within ±2% tolerance. On failure the Judge is
-sent back with the specific failures listed, up to 2 retries. After that,
-unverifiable claims are stripped and recorded in `fetch_errors`, and the
+The Fact-Check Gate verifies every cited ID exists in the evidence pack and
+every quoted number matches the evidence value within ±2% tolerance.
+**It does NOT verify whether the cited evidence actually supports the claim
+semantically** — only that the ID exists and the number matches. On failure the
+Judge is sent back with the specific failures listed, up to 2 retries. After
+that, unverifiable claims are stripped and recorded in `fetch_errors`, and the
 confidence score is penalised.
 
 ---

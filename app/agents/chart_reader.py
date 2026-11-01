@@ -124,6 +124,9 @@ def run_chart_reader(state: GraphState) -> dict:
 
     closes = [r["close"] for r in price_rows]
     last_date = price_rows[-1]["date"] if price_rows else None
+    
+    # Track reachable sources (price data was fetched)
+    reachable = ["price"] if price_rows else []
 
     if len(closes) < MIN_BARS:
         msg = (
@@ -141,6 +144,7 @@ def run_chart_reader(state: GraphState) -> dict:
             "technicals": "Insufficient price data for technical analysis.",
             "fetch_errors": errors,
             "trace": state.trace + [trace_entry],
+            "reachable_sources": {**state.reachable_sources, "ChartReader": reachable},
         }
 
     # ── 2. Compute all indicators in Python ───────────────────────────────────
@@ -204,6 +208,7 @@ def run_chart_reader(state: GraphState) -> dict:
             system_prompt=SYSTEM_PROMPT,
             user_prompt=user_prompt,
             response_model=TechnicalSummary,
+            step_name="ChartReader",
         )
         if llm_err:
             errors.append(f"ChartReader LLM interpretation failed: {llm_err}")
@@ -235,4 +240,5 @@ def run_chart_reader(state: GraphState) -> dict:
         "technicals": technicals,
         "fetch_errors": errors,
         "trace": state.trace + [trace_entry],
+        "reachable_sources": {**state.reachable_sources, "ChartReader": reachable},
     }

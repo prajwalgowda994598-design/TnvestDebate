@@ -63,6 +63,7 @@ from app.auth import (
 from app.graph.state import GraphState
 from app.graph.workflow import debate_graph
 from app.tools.market import get_market_today
+from app.tools.market_data import normalize_ticker, validate_ticker
 from app.tools.listings import get_listings, get_investors
 import app.scheduler as _scheduler_mod
 
@@ -169,6 +170,8 @@ def _run_debate(
     Pushes SSE events as each node completes by replaying the trace.
     Persists the completed run to SQLite so /traces can return it later.
     """
+    import time
+    run_start = time.perf_counter()
     initial = GraphState(ticker=ticker, run_id=run_id)
 
     try:
@@ -205,6 +208,11 @@ def _run_debate(
                 _enqueue(loop, run_id, "verdict", final.verdict.model_dump())
             if final.confidence:
                 _enqueue(loop, run_id, "confidence", final.confidence.model_dump())
+            # If some agents failed but we have a verdict, emit partial_debate
+            if final.failed_agents:
+                _enqueue(loop, run_id, "partial_debate", {
+                    "failed_agents": final.failed_agents,
+                })
 
         if final.fetch_errors:
             _enqueue(loop, run_id, "error", final.fetch_errors)
@@ -217,6 +225,8 @@ def _run_debate(
         })
 
     finally:
+        total_elapsed = time.perf_counter() - run_start
+        print(f"[timing] Total run ({ticker}): {total_elapsed:.1f}s")
         _enqueue(loop, run_id, "done", "done")
 
 
@@ -253,19 +263,17 @@ async def analyze(
     Returns immediately with the run_id; stream events via GET /stream/{run_id}.
     Requires auth by default; set REQUIRE_AUTH=false in .env to allow anonymous runs.
     """
-    ticker = req.ticker.strip().upper()
-    if not ticker:
-        raise HTTPException(status_code=400, detail="ticker must not be empty")
-    # Auto-append .NS for bare NSE tickers (no existing exchange suffix).
-    # Users typing TATAMOTORS, RELIANCE, INFY etc. will get the correct yfinance symbol.
-    if "." not in ticker and not ticker.startswith("^"):
-        import yfinance as _yf
-        try:
-            _hist = _yf.Ticker(ticker).history(period="5d", auto_adjust=True)
-        except Exception:
-            _hist = None
-        if _hist is None or (hasattr(_hist, "empty") and _hist.empty):
-            ticker = ticker + ".NS"
+    try:
+        ticker = normalize_ticker(req.ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # Early validation: fetch a small price history to confirm the ticker exists on NSE/BSE
+    val_rows, val_err = validate_ticker(ticker)
+    if val_err:
+        raise HTTPException(status_code=400, detail=val_err)
+    if not val_rows:
+        raise HTTPException(status_code=400, detail=f"Ticker not found on NSE/BSE - check the symbol: {ticker}")
 
     # Extract user_id so the run can be saved against the owner.
     user_id: Optional[int] = user["id"] if user else None

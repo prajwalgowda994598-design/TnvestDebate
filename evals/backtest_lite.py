@@ -104,22 +104,33 @@ RESULTS_DIR = Path(__file__).parent / "results"
 # Seconds to wait between tickers to avoid rate-limiting
 SLEEP_BETWEEN_TICKERS = 5
 
+# Retry config for transient network errors
+FETCH_MAX_RETRIES = 2
+FETCH_BACKOFF_SEC = 2
+
 
 # ── Price helpers ──────────────────────────────────────────────────────────────
 
 def _get_price_on_or_after(ticker: str, target_date: date) -> Optional[float]:
     """Return the closing price on or just after target_date."""
-    try:
-        end = target_date + timedelta(days=10)  # buffer for weekends/holidays
-        hist = yf.Ticker(ticker).history(
-            start=str(target_date), end=str(end), auto_adjust=True
-        )
-        if hist.empty:
+    for attempt in range(FETCH_MAX_RETRIES + 1):
+        try:
+            end = target_date + timedelta(days=10)  # buffer for weekends/holidays
+            hist = yf.Ticker(ticker).history(
+                start=str(target_date), end=str(end), auto_adjust=True
+            )
+            if hist.empty:
+                return None
+            return float(hist["Close"].iloc[0])
+        except Exception as exc:
+            if attempt < FETCH_MAX_RETRIES:
+                log.warning("Price fetch failed for %s on %s (attempt %d/%d): %s",
+                            ticker, target_date, attempt + 1, FETCH_MAX_RETRIES + 1, exc)
+                time.sleep(FETCH_BACKOFF_SEC * (attempt + 1))
+                continue
+            log.warning("Price fetch failed for %s on %s after %d retries: %s",
+                        ticker, target_date, FETCH_MAX_RETRIES + 1, exc)
             return None
-        return float(hist["Close"].iloc[0])
-    except Exception as exc:
-        log.warning("Price fetch failed for %s on %s: %s", ticker, target_date, exc)
-        return None
 
 
 def _three_month_return(ticker: str, cutoff: date, forward_days: int) -> Optional[float]:
@@ -241,6 +252,7 @@ def run_single(ticker: str, cutoff: date, forward_days: int) -> dict:
         "retry_fired": False,
         "fetch_errors": [],
         "run_error": None,
+        "reachable_sources": {},
     }
 
     try:
@@ -256,6 +268,7 @@ def run_single(ticker: str, cutoff: date, forward_days: int) -> dict:
             for t in state.trace
         )
         result["retry_fired"] = state.retry_count > 0
+        result["reachable_sources"] = state.reachable_sources
 
     except Exception as exc:
         log.error("Run failed for %s: %s", ticker, exc)
@@ -332,6 +345,22 @@ def compute_metrics(results: list[dict]) -> dict:
     mean_conf_hits   = round(sum(hits)   / len(hits),   1) if hits   else None
     mean_conf_misses = round(sum(misses) / len(misses), 1) if misses else None
 
+    # Data source reachability per agent
+    agent_names = ["FundamentalsAnalyst", "NewsAnalyst", "SentimentAnalyst", "ChartReader"]
+    reachability = {}
+    for agent in agent_names:
+        total = len(completed)
+        if total > 0:
+            reachable_count = sum(
+                1 for r in completed
+                if agent in r.get("reachable_sources", {}) and r["reachable_sources"][agent]
+            )
+            reachability[agent] = {
+                "reachable": reachable_count,
+                "total": total,
+                "rate": round(reachable_count / total, 3),
+            }
+
     return {
         "n_tickers":            len(results),
         "n_completed":          len(completed),
@@ -343,6 +372,7 @@ def compute_metrics(results: list[dict]) -> dict:
         "retry_fire_rate":      round(retry_rate, 3)   if retry_rate   is not None else None,
         "mean_confidence_hits":   mean_conf_hits,
         "mean_confidence_misses": mean_conf_misses,
+        "reachability":         reachability,
         "limitations": [
             "Sample size (20 tickers) is too small for statistical significance.",
             "HOLD verdicts are always counted as hits, inflating overall_hit_rate.",

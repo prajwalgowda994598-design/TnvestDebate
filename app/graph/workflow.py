@@ -112,6 +112,8 @@ def run_fact_check_gate(state: GraphState) -> dict:
 
 def run_retry(state: GraphState) -> dict:
     """Increments retry_count and prepares the Judge for another attempt."""
+    import time
+    t0 = time.perf_counter()
     timestamp = datetime.now(timezone.utc).isoformat()
     new_count = state.retry_count + 1
 
@@ -127,6 +129,9 @@ def run_retry(state: GraphState) -> dict:
         retry_number=new_count,
         fact_check_failures=state.fact_check_failures,
     )
+
+    elapsed = time.perf_counter() - t0
+    print(f"[timing] Retry {new_count}/{MAX_RETRIES}: {elapsed:.1f}s")
 
     return {
         "retry_count": new_count,
@@ -175,7 +180,13 @@ def run_confidence(state: GraphState) -> dict:
         )
         log.warning("Stripping %d unverifiable claims after max retries", len(stripped))
 
-    confidence = compute_confidence(state, fc_result)
+    # Collect agents that failed during this run
+    failed_agents = [
+        entry.agent for entry in state.trace
+        if entry.output_summary.startswith("FAILED")
+    ]
+
+    confidence = compute_confidence(state, fc_result, failed_agents)
 
     fc_pass_str = (
         "N/A" if confidence.fact_check_pass_rate is None
@@ -196,6 +207,7 @@ def run_confidence(state: GraphState) -> dict:
 
     return {
         "confidence": confidence,
+        "failed_agents": failed_agents,
         "fetch_errors": errors,
         "trace": state.trace + [trace_entry],
     }

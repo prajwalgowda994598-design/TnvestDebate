@@ -9,27 +9,20 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --bg:        #0d0f14;
-  --surface:   #13161e;
-  --surface2:  #1a1e28;
-  --border:    #272b38;
-  --border2:   #313646;
-  --text:      #e8eaf0;
-  --muted:     #7c8294;
-  --muted2:    #555a6e;
-  --accent:    #4f8ef7;
-  --accent-d:  #3a6fd4;
-  --accent-bg: rgba(79,142,247,.1);
-  --green:     #22c55e;
-  --green-bg:  rgba(34,197,94,.12);
-  --red:       #f87171;
-  --red-bg:    rgba(248,113,113,.12);
-  --amber:     #fbbf24;
-  --amber-bg:  rgba(251,191,36,.10);
-  --purple:    #a78bfa;
-  --radius:    10px;
-  --radius-sm: 6px;
-  --shadow:    0 4px 24px rgba(0,0,0,.4);
+  --bg:           #1a1a1a;
+  --card:         #232323;
+  --card-border:  #4ade80;
+  --text:         #f5f5f5;
+  --muted:        #a3a3a3;
+  --muted2:       #737373;
+  --accent:       #4ade80;
+  --accent-text:  #1a1a1a;
+  --green:        #22c55e;
+  --amber:        #fbbf24;
+  --red:          #ef4444;
+  --radius:       18px;
+  --radius-sm:    10px;
+  --shadow:       0 8px 32px rgba(0,0,0,.5);
 }
 
 html { scroll-behavior: smooth; }
@@ -43,10 +36,14 @@ body {
   min-height: 100vh;
 }
 
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
 /* ═══════════════════════════════════════════════ SCROLLBAR */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+::-webkit-scrollbar-thumb { background: var(--card-border); border-radius: 3px; }
 
 /* ═══════════════════════════════════════════════ AUTH SCREEN */
 /* ═══════════════════════════════════════════════ LANDING SECTION */
@@ -278,155 +275,133 @@ body {
 /* ═══════════════════════════════════════════════ APP SHELL */
 #app { display: none; min-height: 100vh; }
 
-/* ── Top nav bar */
-.topnav {
+/* ── Header */
+.header {
   position: sticky; top: 0; z-index: 100;
-  background: rgba(13,15,20,.85);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  border-bottom: 1px solid var(--card-border);
   padding: 0 24px;
   height: 56px;
   display: flex; align-items: center; justify-content: space-between;
 }
-.nav-brand {
+.header-brand {
   display: flex; align-items: center; gap: 10px;
-  font-size: 16px; font-weight: 800; letter-spacing: -.4px;
+  font-size: 18px; font-weight: 800; letter-spacing: -.4px;
 }
-.nav-brand-icon {
-  width: 30px; height: 30px;
+.header-brand-icon {
+  width: 32px; height: 32px;
   background: var(--accent);
-  border-radius: 7px;
+  border-radius: 8px;
   display: flex; align-items: center; justify-content: center;
 }
-.nav-brand-icon svg { width: 16px; height: 16px; fill: #fff; }
-.nav-right { display: flex; align-items: center; gap: 10px; }
-.user-chip {
-  font-size: 12px;
+.header-brand-icon svg { width: 18px; height: 18px; fill: var(--accent-text); }
+.header-actions { display: flex; align-items: center; gap: 12px; }
+.header-user {
+  font-size: 13px;
   color: var(--muted);
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 3px 12px;
-  max-width: 180px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
-.sign-out-btn {
-  font-size: 12px; font-weight: 600;
-  padding: 5px 13px;
-  background: none;
-  border: 1px solid var(--border2);
-  border-radius: var(--radius-sm);
+.header-btn {
+  padding: 8px 18px;
+  background: var(--accent);
+  color: var(--accent-text);
+  border: none;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
-  color: var(--muted);
-  transition: border-color .15s, color .15s;
+  transition: opacity .15s, transform .1s;
 }
-.sign-out-btn:hover { border-color: var(--red); color: var(--red); }
+.header-btn:hover { opacity: .9; }
+.header-btn:active { transform: scale(.98); }
+.header-btn:disabled { opacity: .5; cursor: not-allowed; }
 
 /* ── Page layout */
 .page {
-  max-width: 960px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: 36px 24px 80px;
+  padding: 48px 24px 80px;
 }
 
-/* ── Hero search bar */
-.hero {
+/* ── Ticker Input Screen (replaces hero) */
+.ticker-screen {
   text-align: center;
-  padding: 48px 0 40px;
+  padding: 24px 0 32px;
 }
-.hero-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--accent-bg);
-  border: 1px solid rgba(79,142,247,.25);
-  border-radius: 20px;
-  padding: 4px 14px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--accent);
-  letter-spacing: .4px;
-  text-transform: uppercase;
-  margin-bottom: 20px;
-}
-.hero-label::before {
-  content: "";
-  width: 6px; height: 6px;
+.ticker-icon {
+  width: 80px; height: 80px;
+  border: 2px solid var(--card-border);
   border-radius: 50%;
-  background: var(--accent);
+  display: flex; align-items: center; justify-content: center;
+  margin: 0 auto 24px;
+  background: transparent;
 }
-.hero h2 {
-  font-size: clamp(26px, 4vw, 38px);
+.ticker-icon svg { width: 40px; height: 40px; stroke: var(--card-border); fill: none; }
+.ticker-screen h1 {
+  font-size: clamp(28px, 5vw, 40px);
   font-weight: 800;
   letter-spacing: -.8px;
-  line-height: 1.2;
-  margin-bottom: 12px;
+  line-height: 1.15;
+  margin-bottom: 16px;
   color: var(--text);
 }
-.hero h2 span { color: var(--accent); }
-.hero p {
-  font-size: 15px;
+.ticker-screen > .disclaimer {
+  font-size: 13px;
   color: var(--muted);
-  margin-bottom: 32px;
-  max-width: 520px;
-  margin-left: auto;
-  margin-right: auto;
+  margin-top: 20px;
 }
 
-.search-row {
-  display: flex;
-  gap: 10px;
-  max-width: 540px;
+.ticker-form {
+  max-width: 560px;
   margin: 0 auto;
+  position: relative;
 }
-.search-row input {
-  flex: 1;
-  padding: 13px 18px;
-  border: 1.5px solid var(--border2);
+.ticker-form input {
+  width: 100%;
+  padding: 18px 64px 18px 24px;
+  border: 2px solid var(--card-border);
   border-radius: var(--radius);
-  font-size: 15px;
-  font-weight: 500;
-  background: var(--surface);
+  font-size: 18px;
+  font-weight: 600;
+  background: var(--card);
   color: var(--text);
   outline: none;
-  transition: border-color .15s;
-  letter-spacing: .2px;
+  transition: border-color .15s, box-shadow .15s;
+  letter-spacing: .3px;
+  text-transform: uppercase;
 }
-.search-row input:focus    { border-color: var(--accent); }
-.search-row input::placeholder { color: var(--muted2); }
-.search-row button {
-  padding: 13px 28px;
+.ticker-form input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px rgba(74,222,128,.15);
+}
+.ticker-form input::placeholder { color: var(--muted2); }
+.ticker-form button {
+  position: absolute;
+  right: 6px; top: 50%;
+  transform: translateY(-50%);
+  width: 48px; height: 48px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-text);
   border: none;
-  border-radius: var(--radius);
-  font-size: 14px;
-  font-weight: 700;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
   cursor: pointer;
-  white-space: nowrap;
-  transition: background .15s, opacity .15s;
+  transition: opacity .15s, transform .1s;
 }
-.search-row button:hover    { background: var(--accent-d); }
-.search-row button:disabled { opacity: .55; cursor: not-allowed; }
+.ticker-form button:hover { opacity: .9; }
+.ticker-form button:active { transform: translateY(-50%) scale(.95); }
+.ticker-form button:disabled { opacity: .5; cursor: not-allowed; }
+.ticker-form button svg { width: 22px; height: 22px; }
 
-/* ── Disclaimer banner */
+/* ── Disclaimer line (small, muted) */
 .disclaimer {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  background: rgba(251,191,36,.07);
-  border: 1px solid rgba(251,191,36,.2);
-  border-radius: var(--radius-sm);
-  padding: 11px 16px;
-  font-size: 12.5px;
-  color: var(--amber);
-  margin-bottom: 28px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 20px;
   line-height: 1.5;
 }
-.disclaimer-icon { flex-shrink: 0; font-size: 14px; margin-top: 1px; }
 
-/* ── Status pill */
+/* ── Status row */
 #statusWrap {
   display: flex;
   align-items: center;
@@ -462,76 +437,277 @@ body {
 
 /* ── Cards */
 .card {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--card);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius);
-  padding: 22px 24px;
+  padding: 24px;
   margin-bottom: 16px;
 }
-.card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 18px;
+
+/* ── Verdict card */
+#verdictCard {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  padding: 24px;
+  margin-bottom: 16px;
+  display: none;
 }
-.card-title {
+#verdictCard .verdict-header {
+  margin-bottom: 16px;
+}
+#verdictCard .verdict-label {
   font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+#verdictCard .verdict-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+#verdictCard .verdict-word {
+  font-size: clamp(32px, 5vw, 48px);
+  font-weight: 800;
+  letter-spacing: -1px;
+  line-height: 1.1;
+}
+#verdictCard.verdict-buy   .verdict-word { color: var(--green); }
+#verdictCard.verdict-hold  .verdict-word { color: var(--amber); }
+#verdictCard.verdict-avoid .verdict-word { color: var(--red); }
+#verdictCard .verdict-date {
+  font-size: 12px;
+  color: var(--muted2);
+  font-weight: 400;
+}
+
+/* ── Rationale / Debate Cards (left accent bar) */
+.rationale-card {
+  position: relative;
+  padding-left: 52px;
+}
+.rationale-card::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 4px;
+  background: var(--accent);
+  border-radius: 4px 0 0 4px;
+}
+.rationale-title {
+  font-size: 13px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .8px;
   color: var(--muted);
+  margin-bottom: 12px;
 }
-.card-tag {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 9px;
-  border-radius: 10px;
-  background: var(--accent-bg);
-  color: var(--accent);
-  letter-spacing: .3px;
-}
-
-/* ── Verdict card */
-.verdict-card { border-width: 1.5px; }
-.verdict-card.v-BUY   { border-color: rgba(34,197,94,.3); }
-.verdict-card.v-HOLD  { border-color: rgba(251,191,36,.25); }
-.verdict-card.v-AVOID { border-color: rgba(248,113,113,.3); }
-
-.verdict-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-.verdict-badge {
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
-  padding: 6px 18px;
-  border-radius: var(--radius-sm);
-  text-transform: uppercase;
-}
-.verdict-BUY   { background: var(--green-bg);  color: var(--green); }
-.verdict-HOLD  { background: var(--amber-bg);  color: var(--amber); }
-.verdict-AVOID { background: var(--red-bg);    color: var(--red); }
-
-.verdict-ticker {
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -.3px;
+.rationale-body {
+  font-size: 14px;
+  line-height: 1.7;
   color: var(--text);
 }
+.rationale-body strong {
+  color: var(--accent);
+  font-weight: 700;
+}
 
-.reasoning {
-  font-size: 14px;
-  color: var(--muted);
-  line-height: 1.7;
-  margin-bottom: 20px;
+/* Evidence chips */
+.evidence-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin: 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--accent);
+  background: rgba(74,222,128,.1);
+  border: 1px solid rgba(74,222,128,.3);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+  white-space: nowrap;
+}
+.evidence-chip:hover {
+  background: rgba(74,222,128,.2);
+  border-color: var(--accent);
+}
+.evidence-chip:active {
+  transform: scale(.98);
+}
+
+/* Evidence expand panel */
+.evidence-expand {
+  display: none;
+  margin: 12px 0 0 0;
   padding: 14px 16px;
-  background: var(--surface2);
-  border-radius: var(--radius-sm);
-  border-left: 3px solid var(--border2);
+  background: rgba(74,222,128,.05);
+  border: 1px solid rgba(74,222,128,.2);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.evidence-expand.open { display: block; }
+.evidence-expand-header {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+.evidence-expand-inline {
+  margin-top: 8px;
+  margin-left: 2px;
+  padding: 10px 12px;
+  background: rgba(74,222,128,.08);
+  border: 1px solid rgba(74,222,128,.25);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ── CTA Button */
+.cta-button {
+  width: 100%;
+  padding: 16px 24px;
+  margin-top: 24px;
+  background: var(--accent);
+  color: var(--accent-text);
+  border: none;
+  border-radius: var(--radius);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity .15s, transform .1s;
+}
+.cta-button:hover { opacity: .9; }
+.cta-button:active { transform: scale(.99); }
+
+/* ── Secondary Cards (History, API Keys) */
+.secondary-cards {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-top: 24px;
+}
+@media (max-width: 600px) {
+  .secondary-cards { grid-template-columns: 1fr; }
+}
+.secondary-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.secondary-card:hover {
+  border-color: var(--accent);
+  background: rgba(74,222,128,.05);
+}
+.secondary-card:active { transform: scale(.99); }
+.secondary-card-icon {
+  width: 40px; height: 40px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(74,222,128,.1);
+  border-radius: 10px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.secondary-card-icon svg { width: 20px; height: 20px; }
+.secondary-card-content { flex: 1; }
+.secondary-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+.secondary-card-desc {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ── Agent Reports Section */
+.agent-reports-section {
+  margin-top: 24px;
+}
+.agent-reports-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.agent-reports-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+@media (max-width: 600px) {
+  .agent-reports-grid { grid-template-columns: 1fr; }
+}
+.agent-report-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color .15s, background .15s, transform .1s;
+}
+.agent-report-btn:hover {
+  border-color: var(--accent);
+  background: rgba(74,222,128,.05);
+}
+.agent-report-btn:active { transform: scale(.99); }
+.agent-report-btn .agent-name { text-align: left; }
+.agent-report-btn .agent-chevron {
+  width: 20px; height: 20px;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted);
+  transition: transform .2s;
+  flex-shrink: 0;
+}
+.agent-report-btn.open .agent-chevron { transform: rotate(180deg); }
+.agent-report-content {
+  display: none;
+  margin-top: 12px;
+  padding: 14px 16px;
+  background: rgba(74,222,128,.05);
+  border: 1px solid rgba(74,222,128,.2);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.agent-report-content.open { display: block; }
+.agent-report-content .agent-role {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--accent);
+  margin-bottom: 8px;
 }
 
 .two-col {
@@ -827,46 +1003,39 @@ footer a { color: var(--muted); text-decoration: none; }
 <!-- ═══════════════════════════════════════════════════════════ MAIN APP -->
 <div id="app">
 
-  <!-- Top nav -->
-  <nav class="topnav">
-    <div class="nav-brand">
-      <div class="nav-brand-icon">
+  <!-- Header -->
+  <header class="header">
+    <div class="header-brand">
+      <div class="header-brand-icon">
         <svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm13 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
       </div>
       InvestDebate
     </div>
-    <div class="nav-right">
-      <span class="user-chip" id="userChip"></span>
-      <button class="sign-out-btn" id="signOutBtn">Sign out</button>
+    <div class="header-actions">
+      <span class="header-user font-mono" id="userChip"></span>
+      <button class="header-btn" id="signOutBtn">Sign out</button>
     </div>
-  </nav>
+  </header>
 
   <div class="page">
 
-    <!-- Hero search -->
-    <div class="hero">
-      <div class="hero-label">Multi-Agent AI Research</div>
-      <h2>Evidence-backed<br><span>Investment Debate</span></h2>
-      <p>Optimist vs Skeptic agents argue every claim using real market data.<br>
-         A Judge delivers a fact-checked verdict with a confidence score.</p>
-
-      <div class="search-row">
-        <input id="tickerInput" type="text"
-               placeholder="Enter ticker — AAPL, MSFT, RELIANCE.NS …"
-               maxlength="20" autocomplete="off" autocorrect="off" spellcheck="false" />
-        <button id="analyzeBtn">Analyse</button>
+    <!-- Ticker Input Screen -->
+    <div class="ticker-screen" id="tickerScreen">
+      <div class="ticker-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm13 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
       </div>
-    </div>
+      <h1>What ticker would you like to analyze?</h1>
 
-    <!-- Disclaimer -->
-    <div class="disclaimer">
-      <span class="disclaimer-icon">⚠</span>
-      <span>
-        <strong>Educational software only.</strong>
-        This tool is not financial advice. All analysis is generated by language models and heuristics.
-        Do not make investment decisions based on this output.
-        The confidence score is a heuristic formula — not a calibrated probability.
-      </span>
+      <form class="ticker-form" id="tickerForm">
+        <input id="tickerInput" type="text"
+               placeholder="AAPL, MSFT, RELIANCE.NS …"
+               maxlength="20" autocomplete="off" autocorrect="off" spellcheck="false" />
+        <button id="analyzeBtn" type="submit" aria-label="Analyze">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+        </button>
+      </form>
+
+      <p class="disclaimer">Educational tool. Not investment advice.</p>
     </div>
 
     <!-- Status row -->
@@ -876,31 +1045,58 @@ footer a { color: var(--muted); text-decoration: none; }
     </div>
 
     <!-- Verdict -->
-    <div id="verdictCard" class="card verdict-card" style="display:none">
-      <div class="card-head">
-        <span class="card-title">Verdict</span>
-        <span class="card-tag" id="verdictTag"></span>
-      </div>
-      <div class="verdict-row">
-        <div id="verdictBadge" class="verdict-badge"></div>
-        <div id="verdictTicker" class="verdict-ticker"></div>
+    <div id="verdictCard" style="display:none">
+      <div class="verdict-header">
+        <div class="verdict-label">Final Recommendation</div>
+        <div class="verdict-main">
+          <div id="verdictWord"></div>
+          <div id="verdictDate"></div>
+        </div>
       </div>
       <div id="verdictReasoning" class="reasoning"></div>
-      <div class="two-col">
-        <div class="points-col bull-col">
-          <div class="points-col-head">Bull Case</div>
-          <ul id="bullPoints"></ul>
+    </div>
+
+    <!-- Decision & Rationale Card -->
+    <div id="rationaleCard" class="card rationale-card" style="display:none">
+      <div class="rationale-title">Decision and Rationale</div>
+      <div id="rationaleBody" class="rationale-body"></div>
+    </div>
+
+    <!-- Evidence Summary Card -->
+    <div id="evidenceCard" class="card rationale-card" style="display:none">
+      <div class="rationale-title">Evidence Summary</div>
+      <div id="evidenceBody" class="rationale-body"></div>
+    </div>
+
+    <!-- Agent Reports Section -->
+    <div id="agentReportsSection" class="card agent-reports-section" style="display:none">
+      <div class="agent-reports-label">AGENT REPORTS</div>
+      <div class="agent-reports-grid" id="agentReportsGrid"></div>
+    </div>
+
+    <!-- CTA Button -->
+    <button id="analyzeAnotherBtn" class="cta-button" style="display:none">Analyze Another Stock</button>
+
+    <!-- Secondary Cards: History & API Keys -->
+    <div class="secondary-cards" style="display:none" id="secondaryCards">
+      <button type="button" class="secondary-card" id="historyCard">
+        <span class="secondary-card-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+        </span>
+        <div class="secondary-card-content">
+          <div class="secondary-card-title">View Analysis History</div>
+          <div class="secondary-card-desc">Previous debates & saved traces</div>
         </div>
-        <div class="points-col bear-col">
-          <div class="points-col-head">Bear Case</div>
-          <ul id="bearPoints"></ul>
+      </button>
+      <button type="button" class="secondary-card" id="apiKeysCard">
+        <span class="secondary-card-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="4" width="4" height="16" rx="1"></rect><path d="M22 20H2v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8"></path></svg>
+        </span>
+        <div class="secondary-card-content">
+          <div class="secondary-card-title">API Keys</div>
+          <div class="secondary-card-desc">Manage your API credentials</div>
         </div>
-      </div>
-      <div class="risks-section">
-        <div class="risks-label">Key Risks</div>
-        <ul id="keyRisks" class="risks-list"></ul>
-      </div>
-      <div id="subScores" class="subscores"></div>
+      </button>
     </div>
 
     <!-- Run-failed card (shown instead of verdict + confidence on agent failure) -->
@@ -916,6 +1112,19 @@ footer a { color: var(--muted); text-decoration: none; }
       <ul id="runFailedList" class="run-failed-list"></ul>
     </div>
 
+    <!-- Partial debate banner (shown when some agents failed but verdict exists) -->
+    <div id="partialDebateCard" class="card" style="display:none; border-color: rgba(251,191,36,.4);">
+      <div class="card-head">
+        <span class="card-title">⚠ Partial Debate</span>
+        <span class="card-tag" style="background:rgba(251,191,36,.12);color:var(--amber)">Degraded</span>
+      </div>
+      <p id="partialDebateMsg" style="color: var(--amber); font-weight: 500;"></p>
+      <p style="font-size: 12.5px; color: var(--muted); margin-top: 6px;">
+        Some agents failed to produce output. The verdict and confidence score
+        reflect only the agents that succeeded. Confidence has been reduced.
+      </p>
+    </div>
+
     <!-- Confidence -->
     <div id="confCard" class="card" style="display:none">
       <div class="card-head">
@@ -929,15 +1138,6 @@ footer a { color: var(--muted); text-decoration: none; }
       <div class="conf-note">⚠ This is a heuristic formula, not a calibrated probability.</div>
       <div class="conf-rows" id="confRows"></div>
       <div id="confExplain" class="conf-explain"></div>
-    </div>
-
-    <!-- Live transcript -->
-    <div id="transcriptCard" class="card" style="display:none">
-      <div class="card-head">
-        <span class="card-title">Live Debate Transcript</span>
-        <span class="card-tag" id="transcriptCount">0 events</span>
-      </div>
-      <div class="transcript" id="transcript"></div>
     </div>
 
     <!-- Fetch errors -->
@@ -1120,19 +1320,28 @@ async function handleGoogleCredential(response) {
 
 // ══════════════════════════════════════════════════════════════ DEBATE UI ═════
 
-const tickerInput    = document.getElementById("tickerInput");
-const analyzeBtn     = document.getElementById("analyzeBtn");
-const statusEl       = document.getElementById("status");
-const pulseEl        = document.getElementById("pulse");
-const verdictCard    = document.getElementById("verdictCard");
-const confCard       = document.getElementById("confCard");
-const runFailedCard  = document.getElementById("runFailedCard");
-const transcriptCard = document.getElementById("transcriptCard");
-const errorsCard     = document.getElementById("errorsCard");
+const tickerInput         = document.getElementById("tickerInput");
+const tickerForm          = document.getElementById("tickerForm");
+const tickerScreen        = document.getElementById("tickerScreen");
+const analyzeBtn          = document.getElementById("analyzeBtn");
+const analyzeAnotherBtn   = document.getElementById("analyzeAnotherBtn");
+const secondaryCards      = document.getElementById("secondaryCards");
+const statusEl            = document.getElementById("status");
+const pulseEl             = document.getElementById("pulse");
+const verdictCard         = document.getElementById("verdictCard");
+const rationaleCard       = document.getElementById("rationaleCard");
+const evidenceCard        = document.getElementById("evidenceCard");
+const agentReportsSection = document.getElementById("agentReportsSection");
+const agentReportsGrid    = document.getElementById("agentReportsGrid");
+const confCard            = document.getElementById("confCard");
+const runFailedCard       = document.getElementById("runFailedCard");
+const partialDebateCard   = document.getElementById("partialDebateCard");
+const errorsCard          = document.getElementById("errorsCard");
 
 let currentEvtSource  = null;
 let traceEventCount   = 0;
 let currentTicker     = "";
+let agentOutputs      = {};  // agentName -> {summary, fullOutput, role, timestamp}
 
 function setStatus(msg, cls = "") {
   statusEl.textContent = msg;
@@ -1144,66 +1353,127 @@ function hide(el)  { el.style.display = "none"; }
 function clear(el) { el.innerHTML = ""; }
 
 function resetUI() {
-  [verdictCard, confCard, runFailedCard, transcriptCard, errorsCard].forEach(hide);
-  ["bullPoints","bearPoints","keyRisks","subScores","confRows","transcript","errorsList","runFailedList"]
+  [verdictCard, rationaleCard, evidenceCard, agentReportsSection, confCard, runFailedCard, partialDebateCard, errorsCard, analyzeAnotherBtn, secondaryCards].forEach(hide);
+  ["confRows","errorsList","runFailedList","rationaleBody","evidenceBody","agentReportsGrid"]
     .forEach(id => clear(document.getElementById(id)));
   document.getElementById("confScore").textContent        = "";
   document.getElementById("confExplain").textContent      = "";
   document.getElementById("verdictReasoning").textContent = "";
-  document.getElementById("verdictTicker").textContent    = "";
-  document.getElementById("verdictTag").textContent       = "";
-  document.getElementById("transcriptCount").textContent  = "0 events";
-  const badge = document.getElementById("verdictBadge");
-  badge.textContent = ""; badge.className = "verdict-badge";
-  verdictCard.className = "card verdict-card";
+  document.getElementById("verdictWord").textContent      = "";
+  document.getElementById("verdictDate").textContent      = "";
+  verdictCard.classList.remove("verdict-buy", "verdict-hold", "verdict-avoid");
   traceEventCount = 0;
+  agentOutputs = {};
   if (currentEvtSource) { currentEvtSource.close(); currentEvtSource = null; }
   setStatus("", "");
+  analyzeBtn.disabled = false;
+  tickerInput.disabled = false;
+  tickerScreen.style.opacity = "1";
+  tickerScreen.style.pointerEvents = "auto";
 }
 
 // ── Render verdict ────────────────────────────────────────────────────────────
 function renderVerdict(v) {
-  const badge = document.getElementById("verdictBadge");
-  badge.textContent = v.verdict;
-  badge.className   = "verdict-badge verdict-" + v.verdict;
+  const wordEl = document.getElementById("verdictWord");
+  const verdictCard = document.getElementById("verdictCard");
+  const dateEl = document.getElementById("verdictDate");
 
-  verdictCard.className = "card verdict-card v-" + v.verdict;
-  document.getElementById("verdictTicker").textContent = currentTicker;
-  document.getElementById("verdictTag").textContent    = v.verdict;
+  // Normalize verdict to Buy/Hold/Avoid
+  const raw = (v.verdict || "").toString().trim().toLowerCase();
+  const normalized = raw === "buy" ? "Buy" : raw === "hold" ? "Hold" : raw === "avoid" ? "Avoid" : "";
+
+  wordEl.textContent = normalized;
+
+  // Clear old modifier classes from card
+  verdictCard.classList.remove("verdict-buy", "verdict-hold", "verdict-avoid");
+
+  // Apply matching class if valid
+  if (normalized) {
+    verdictCard.classList.add("verdict-" + normalized.toLowerCase());
+  }
+
+  // Format date as "6 Oct 2026"
+  const now = new Date();
+  const day = now.getDate();
+  const month = now.toLocaleString(undefined, { month: 'short' });
+  const year = now.getFullYear();
+  dateEl.textContent = `${day} ${month} ${year}`;
 
   document.getElementById("verdictReasoning").textContent = v.reasoning;
 
-  const bullUl = document.getElementById("bullPoints");
-  const bearUl = document.getElementById("bearPoints");
-  (v.bull_points || []).forEach(p => {
-    const li = document.createElement("li"); li.textContent = p; bullUl.appendChild(li);
-  });
-  (v.bear_points || []).forEach(p => {
-    const li = document.createElement("li"); li.textContent = p; bearUl.appendChild(li);
+  // Build rationale body with bolded key figures and evidence chips
+  const rationaleBody = document.getElementById("rationaleBody");
+  let rationaleHTML = "";
+
+  if (v.reasoning) {
+    // Bold key figures (numbers with $, %, bps, etc.) and wrap evidence IDs in chips
+    rationaleHTML = v.reasoning
+      .replace(/\$[\d,.]+[BMK]?/g, m => `<strong>${m}</strong>`)
+      .replace(/\d+(?:\.\d+)?%/g, m => `<strong>${m}</strong>`)
+      .replace(/\d+(?:\.\d+)?\s*bps/gi, m => `<strong>${m}</strong>`)
+      .replace(/\(E(\d+)\)/g, (_, id) => `<span class="evidence-chip" data-eid="${id}">[E${id}]</span>`)
+      .replace(/\[E(\d+)\]/g, (_, id) => `<span class="evidence-chip" data-eid="${id}">[E${id}]</span>`);
+  }
+  rationaleBody.innerHTML = rationaleHTML;
+
+  // Attach click handlers for evidence chips
+  rationaleBody.querySelectorAll(".evidence-chip").forEach(chip => {
+    chip.addEventListener("click", () => toggleEvidenceExpand(chip.dataset.eid));
   });
 
-  const risksUl = document.getElementById("keyRisks");
-  (v.key_risks || []).forEach(r => {
-    const li = document.createElement("li"); li.textContent = r; risksUl.appendChild(li);
-  });
-
-  const ss   = v.sub_scores || {};
-  const ssEl = document.getElementById("subScores");
-  [["Fundamentals", ss.fundamentals], ["Growth", ss.growth], ["Valuation", ss.valuation],
-   ["Sentiment",    ss.sentiment],    ["Technicals", ss.technicals]].forEach(([label, val]) => {
-    const pill = document.createElement("span");
-    pill.className = "subscore-pill";
-    if (val == null) {
-      pill.textContent = label + ": N/A";
-      pill.style.opacity = "0.45";
-    } else {
-      pill.textContent = label + ": " + Number(val).toFixed(1) + " / 10";
-    }
-    ssEl.appendChild(pill);
-  });
+  // Build evidence summary card from evidence pack if available
+  const evidenceBody = document.getElementById("evidenceBody");
+  if (v.evidence && v.evidence.length) {
+    let evidenceHTML = "";
+    v.evidence.forEach((e, i) => {
+      evidenceHTML += `
+        <div style="margin-bottom: 12px;">
+          <div class="evidence-expand-header">[E${i + 1}] ${escapeHtml(e.source || 'Source')}</div>
+          <div class="evidence-expand open">${escapeHtml(e.text || e.content || '')}</div>
+        </div>
+      `;
+    });
+    evidenceBody.innerHTML = evidenceHTML;
+  } else if (v.evidence_ids && v.evidence_ids.length) {
+    // Fallback: just show evidence IDs referenced
+    let evidenceHTML = "<p style='color: var(--muted);'>Evidence cited in rationale above. Click chips to expand.</p>";
+    evidenceBody.innerHTML = evidenceHTML;
+  }
 
   show(verdictCard);
+  show(rationaleCard);
+  show(evidenceCard);
+  show(agentReportsSection);
+  show(analyzeAnotherBtn);
+  show(secondaryCards);
   verdictCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+function toggleEvidenceExpand(eid) {
+  // Find the corresponding evidence expand panel and toggle it
+  const chip = document.querySelector(`.evidence-chip[data-eid="${eid}"]`);
+  if (!chip) return;
+  const expand = chip.closest('.rationale-body').querySelector(`.evidence-expand[data-eid="${eid}"]`);
+  // For now, just show an inline expand below the clicked chip
+  let existing = chip.parentNode.querySelector(`.evidence-expand-inline[data-eid="${eid}"]`);
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  // In a real implementation, this would fetch/show the full evidence
+  const expandDiv = document.createElement('div');
+  expandDiv.className = 'evidence-expand evidence-expand-inline open';
+  expandDiv.dataset.eid = eid;
+  expandDiv.style.marginTop = '8px';
+  expandDiv.style.marginLeft = '2px';
+  expandDiv.innerHTML = `<div class="evidence-expand-header">[E${eid}] Evidence Detail</div><div style="color: var(--muted);">Click to fetch full evidence content...</div>`;
+  chip.insertAdjacentElement('afterend', expandDiv);
 }
 
 // ── Render confidence ─────────────────────────────────────────────────────────
@@ -1253,6 +1523,21 @@ function renderRunFailed(data) {
   runFailedCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
+// ── Render partial debate banner ────────────────────────────────────────────────
+function renderPartialDebate(data) {
+  const msgEl = document.getElementById("partialDebateMsg");
+  const agents = data.failed_agents || [];
+  if (agents.length === 1) {
+    msgEl.textContent = `Partial debate: ${agents[0]} failed`;
+  } else if (agents.length > 1) {
+    msgEl.textContent = `Partial debate: ${agents.slice(0, -1).join(", ")} and ${agents[agents.length - 1]} failed`;
+  } else {
+    msgEl.textContent = "Partial debate: some agents failed";
+  }
+  show(partialDebateCard);
+  partialDebateCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 // ── Agent name → CSS class ────────────────────────────────────────────────────
 const AGENT_CLASS = {
   // Phase 1 fan-out specialists
@@ -1271,39 +1556,125 @@ const AGENT_CLASS = {
   Confidence:          "conf",
 };
 
-// ── Render trace entry ────────────────────────────────────────────────────────
+// ── Render trace entry → build agent outputs & render Agent Reports grid ──────────
 function renderTraceEntry(entry) {
-  show(transcriptCard);
   traceEventCount++;
-  document.getElementById("transcriptCount").textContent = traceEventCount + " events";
 
-  const row = document.createElement("div");
-  row.className = "trace-row";
-
-  const cls = AGENT_CLASS[entry.agent] || "";
-  const label = entry.agent + (entry.retry_number ? ` [retry ${entry.retry_number}]` : "");
-
-  const body = document.createElement("div");
-  body.className = "trace-body";
-
-  const summary = document.createElement("span");
-  summary.className   = "trace-summary";
-  summary.textContent = entry.output_summary || "";
-  body.appendChild(summary);
-
-  if (entry.fact_check_failures && entry.fact_check_failures.length > 0) {
-    const fc = document.createElement("span");
-    fc.className   = "fc-fail";
-    fc.textContent = "✗ " + entry.fact_check_failures.slice(0, 2).join(" | ");
-    body.appendChild(fc);
+  // Store agent output for the reports grid
+  const agentName = entry.agent;
+  const timestamp = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  
+  if (!agentOutputs[agentName]) {
+    agentOutputs[agentName] = {
+      role: agentName,
+      summary: entry.output_summary || "",
+      fullOutput: entry.output || entry.output_summary || "",
+      timestamp: timestamp,
+      factCheckFailures: entry.fact_check_failures || [],
+      retryNumber: entry.retry_number || null
+    };
+  } else {
+    // Append to existing output
+    agentOutputs[agentName].fullOutput += "\n\n" + (entry.output || entry.output_summary || "");
+    agentOutputs[agentName].timestamp = timestamp;
+    if (entry.fact_check_failures && entry.fact_check_failures.length > 0) {
+      agentOutputs[agentName].factCheckFailures = [...(agentOutputs[agentName].factCheckFailures || []), ...entry.fact_check_failures];
+    }
   }
 
-  row.innerHTML = `<span class="agent-tag ${cls}">${label}</span>`;
-  row.appendChild(body);
+  // Render the Agent Reports grid
+  renderAgentReportsGrid();
+}
 
-  const t = document.getElementById("transcript");
-  t.appendChild(row);
-  t.scrollTop = t.scrollHeight;
+function renderAgentReportsGrid() {
+  show(agentReportsSection);
+  const grid = agentReportsGrid;
+  grid.innerHTML = "";
+
+  // Define the agent order we want to display
+  const agentOrder = [
+    "FundamentalsAnalyst",
+    "NewsAnalyst", 
+    "SentimentAnalyst",
+    "ChartReader",
+    "Optimist",
+    "Skeptic",
+    "Judge"
+  ];
+
+  // Also include any agents that actually produced output but aren't in the standard list
+  const allAgents = [...new Set([...agentOrder, ...Object.keys(agentOutputs)])];
+
+  allAgents.forEach(agentName => {
+    const output = agentOutputs[agentName];
+    const hasOutput = !!output;
+    
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "agent-report-btn" + (hasOutput ? "" : " disabled");
+    btn.style.opacity = hasOutput ? "1" : "0.5";
+    if (!hasOutput) btn.disabled = true;
+    
+    const displayName = formatAgentName(agentName);
+    
+    btn.innerHTML = `
+      <span class="agent-name">${escapeHtml(displayName)}</span>
+      <span class="agent-chevron">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </span>
+    `;
+    
+    if (hasOutput) {
+      btn.addEventListener("click", () => toggleAgentReport(btn, agentName, output));
+    }
+    
+    grid.appendChild(btn);
+  });
+}
+
+function formatAgentName(name) {
+  // Convert camelCase/PascalCase to Title Case with spaces
+  return name
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/^./, str => str.toUpperCase())
+    .trim();
+}
+
+function toggleAgentReport(btn, agentName, output) {
+  const isOpen = btn.classList.toggle("open");
+  
+  // Remove any existing content panel
+  let contentPanel = btn.parentNode.querySelector(`.agent-report-content[data-agent="${agentName}"]`);
+  if (contentPanel) {
+    contentPanel.remove();
+  }
+  
+  if (isOpen) {
+    // Create content panel
+    contentPanel = document.createElement("div");
+    contentPanel.className = "agent-report-content open";
+    contentPanel.dataset.agent = agentName;
+    
+    const factCheckHtml = output.factCheckFailures && output.factCheckFailures.length > 0
+      ? `<div style="margin-top: 10px; padding: 8px 12px; background: rgba(239,68,68,.1); border: 1px solid rgba(239,68,68,.3); border-radius: 6px; font-size: 12px; color: var(--red);">
+           <strong>Fact-check failures:</strong> ${escapeHtml(output.factCheckFailures.join(" | "))}
+         </div>`
+      : "";
+    
+    const retryHtml = output.retryNumber
+      ? `<div class="agent-role">Retry ${output.retryNumber}</div>`
+      : "";
+    
+    contentPanel.innerHTML = `
+      ${retryHtml}
+      <div class="agent-role">${escapeHtml(output.role)}</div>
+      <div>${escapeHtml(output.fullOutput || output.summary || "No output available.")}</div>
+      ${factCheckHtml}
+    `;
+    
+    // Insert after the button
+    btn.insertAdjacentElement("afterend", contentPanel);
+  }
 }
 
 // ── Render fetch errors ───────────────────────────────────────────────────────
@@ -1337,6 +1708,9 @@ async function startAnalysis() {
   currentTicker = ticker;
   resetUI();
   analyzeBtn.disabled = true;
+  tickerInput.disabled = true;
+  tickerScreen.style.opacity = "0.6";
+  tickerScreen.style.pointerEvents = "none";
   setStatus("Initialising debate for " + ticker + " …", "running");
 
   let runId;
@@ -1368,6 +1742,9 @@ async function startAnalysis() {
   evtSource.addEventListener("confidence", e => {
     try { renderConfidence(JSON.parse(e.data)); } catch (_) {}
   });
+  evtSource.addEventListener("partial_debate", e => {
+    try { renderPartialDebate(JSON.parse(e.data)); } catch (_) {}
+  });
   evtSource.addEventListener("run_failed", e => {
     try {
       const d = JSON.parse(e.data);
@@ -1390,10 +1767,10 @@ async function startAnalysis() {
     }
   });
   // onerror fires both for true disconnects AND for the natural close after "done".
-  // Guard with streamDone so we never show an error after a clean finish.
+  // Check readyState first (CLOSED = clean close), then streamDone flag as backup.
   evtSource.onerror = () => {
-    if (streamDone) return;                                     // clean close after "done"
-    if (evtSource.readyState === EventSource.CLOSED) return;   // already closed — ignore
+    if (evtSource.readyState === EventSource.CLOSED) return;   // clean close — ignore
+    if (streamDone) return;                                     // backup guard
     if (evtSource.readyState === EventSource.CONNECTING) return; // auto-reconnect — ignore
     setStatus("Stream disconnected — check the server.", "error");
     evtSource.close(); analyzeBtn.disabled = false;
@@ -1402,6 +1779,22 @@ async function startAnalysis() {
 
 analyzeBtn.addEventListener("click", startAnalysis);
 tickerInput.addEventListener("keydown", e => { if (e.key === "Enter") startAnalysis(); });
+tickerForm.addEventListener("submit", e => { e.preventDefault(); startAnalysis(); });
+
+// CTA & Secondary cards
+analyzeAnotherBtn.addEventListener("click", () => {
+  resetUI();
+  tickerInput.focus();
+  tickerInput.select();
+});
+document.getElementById("historyCard").addEventListener("click", () => {
+  // Navigate to saved traces / history view
+  window.location.href = "/dashboard.html";
+});
+document.getElementById("apiKeysCard").addEventListener("click", () => {
+  // Navigate to API keys management (placeholder)
+  alert("API Keys management — implement as needed");
+});
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 initGoogleSSO();

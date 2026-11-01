@@ -37,6 +37,10 @@ class _Simple(BaseModel):
     value: int
 
 
+class _Text(BaseModel):
+    value: str
+
+
 def _make_completion(content: str) -> MagicMock:
     """Build a minimal mock that looks like an openai ChatCompletion."""
     msg = MagicMock()
@@ -48,13 +52,14 @@ def _make_completion(content: str) -> MagicMock:
     return resp
 
 
-# All six provider-related env vars — set them all explicitly in every test
+# All provider-related env vars — set them all explicitly in every test
 # so that real values from the developer's .env never leak into the reload.
 _ALL_PROVIDER_VARS = (
     "LLM_BASE_URL",
     "LLM_API_KEY",
     "LLM_MODEL_FAST",
     "LLM_MODEL_REASONING",
+    "FALLBACK_MODEL",
     "OPENROUTER_API_KEY",
     "OPENROUTER_MODEL_FAST",
     "OPENROUTER_MODEL_REASONING",
@@ -244,3 +249,354 @@ class TestCallStructured:
         assert "LLM call failed" in err
         # Must not retry on non-retryable errors
         assert client.chat.completions.create.call_count == 1
+
+    def test_malformed_response_missing_choices_returns_error(self):
+        """Response without 'choices' returns (None, error) after retries."""
+        from app.llm import call_structured, MAX_RETRIES
+
+        client = MagicMock()
+        client.chat.completions.create.return_value = MagicMock(spec=[])
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
+        assert result is None
+        assert err is not None
+        assert "Max retries exceeded" in err
+        assert client.chat.completions.create.call_count == MAX_RETRIES + 1
+
+    def test_malformed_response_empty_choices_returns_error(self):
+        """Response with empty 'choices' list returns (None, error) after retries."""
+        from app.llm import call_structured, MAX_RETRIES
+
+        client = MagicMock()
+        resp = MagicMock()
+        resp.choices = []
+        client.chat.completions.create.return_value = resp
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
+        assert result is None
+        assert err is not None
+        assert "Max retries exceeded" in err
+        assert client.chat.completions.create.call_count == MAX_RETRIES + 1
+
+    def test_malformed_response_missing_message_returns_error(self):
+        """Response with choice missing 'message' returns (None, error) after retries."""
+        from app.llm import call_structured, MAX_RETRIES
+
+        client = MagicMock()
+        choice = MagicMock(spec=[])
+        resp = MagicMock()
+        resp.choices = [choice]
+        client.chat.completions.create.return_value = resp
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
+        assert result is None
+        assert err is not None
+        assert "Max retries exceeded" in err
+        assert client.chat.completions.create.call_count == MAX_RETRIES + 1
+
+    def test_malformed_response_none_content_returns_error(self):
+        """Response with choice.message.content = None returns (None, error) after retries."""
+        from app.llm import call_structured, MAX_RETRIES
+
+        client = MagicMock()
+        msg = MagicMock()
+        msg.content = None
+        choice = MagicMock()
+        choice.message = msg
+        resp = MagicMock()
+        resp.choices = [choice]
+        client.chat.completions.create.return_value = resp
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
+        assert result is None
+        assert err is not None
+        assert "Max retries exceeded" in err
+        assert client.chat.completions.create.call_count == MAX_RETRIES + 1
+
+
+# ── 9. FALLBACK_MODEL behaviour ───────────────────────────────────────────────
+
+class TestFallbackModel:
+    """
+    When FALLBACK_MODEL is configured, call_structured must switch to it after
+    the primary model exhausts retries on a retryable error (503/429/timeout)
+    or an LLMEmptyResponseError — using the SAME client (same base URL/key).
+
+    Note: _call_once has its own inner backoff loop (up to
+    1 + MAX_BACKOFF_RETRIES HTTP calls per call_structured attempt), so these
+    tests use a function side_effect keyed on the model name instead of a
+    fixed-length response list.
+    """
+
+    _FALLBACK_ENV = {
+        "LLM_API_KEY": "test-key",
+        "LLM_BASE_URL": "https://openrouter.ai/api/v1",
+        "FALLBACK_MODEL": "inclusionai/ling-3.1-flash",
+    }
+
+    @staticmethod
+    def _recording_client(primary_behaviour, fallback_response):
+        """
+        Mock client that records every model id passed to create().
+        primary_behaviour: callable(kwargs) -> response OR raises
+        fallback_response: response returned for the fallback model.
+        """
+        seen_models: list[str] = []
+        client = MagicMock()
+
+        def _create(**kwargs):
+            model = kwargs.get("model", "")
+            seen_models.append(model)
+            if model == "inclusionai/ling-3.1-flash":
+                return fallback_response
+            return primary_behaviour(kwargs)
+
+        client.chat.completions.create.side_effect = _create
+        client.seen_models = seen_models
+        return client
+
+    def test_fallback_used_after_503_retries_exhausted(self):
+        """Primary raises 503 on every attempt → fallback model is called."""
+        mod, _ = _reload_llm(self._FALLBACK_ENV)
+        call_structured = mod.call_structured
+        MAX_RETRIES = mod.MAX_RETRIES
+
+        client = self._recording_client(
+            primary_behaviour=lambda kw: (_ for _ in ()).throw(
+                RuntimeError("503 Service Unavailable")
+            ),
+            fallback_response=_make_completion('{"value": 99}'),
+        )
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"), \
+             patch("time.sleep"):  # skip the 2s/5s retry backoff
+            result, err = call_structured(
+                client, "primary/model", "sys", "usr", _Simple,
+                step_name="FallbackTest",
+            )
+
+        assert err is None, err
+        assert result == _Simple(value=99)
+        # The fallback model must have been called exactly once, last
+        assert client.seen_models[-1] == "inclusionai/ling-3.1-flash"
+        assert client.seen_models.count("inclusionai/ling-3.1-flash") == 1
+        # Primary was tried on every call_structured attempt
+        assert client.seen_models.count("primary/model") >= MAX_RETRIES + 1
+
+    def test_fallback_used_after_empty_response(self):
+        """Primary always returns empty content → fallback model is called."""
+        mod, _ = _reload_llm(self._FALLBACK_ENV)
+        call_structured = mod.call_structured
+        MAX_RETRIES = mod.MAX_RETRIES
+
+        client = self._recording_client(
+            primary_behaviour=lambda kw: _make_completion("   "),  # whitespace-only
+            fallback_response=_make_completion('{"value": 7}'),
+        )
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"), \
+             patch("time.sleep"):
+            result, err = call_structured(
+                client, "primary/model", "sys", "usr", _Simple,
+                step_name="FallbackEmptyTest",
+            )
+
+        assert err is None, err
+        assert result == _Simple(value=7)
+        assert client.seen_models[-1] == "inclusionai/ling-3.1-flash"
+        # Empty response is re-raised immediately (no inner backoff):
+        # exactly one primary call per attempt, then the fallback.
+        assert client.seen_models.count("primary/model") == MAX_RETRIES + 1
+
+    def test_no_fallback_when_env_not_set(self):
+        """Without FALLBACK_MODEL, exhausted retries return (None, error)."""
+        mod, _ = _reload_llm({"LLM_API_KEY": "test-key", "FALLBACK_MODEL": ""})
+        call_structured = mod.call_structured
+
+        seen: list[str] = []
+        client = MagicMock()
+
+        def _create(**kwargs):
+            seen.append(kwargs.get("model", ""))
+            raise RuntimeError("503 Service Unavailable")
+
+        client.chat.completions.create.side_effect = _create
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"), \
+             patch("time.sleep"):
+            result, err = call_structured(
+                client, "primary/model", "sys", "usr", _Simple
+            )
+
+        assert result is None
+        assert err is not None
+        # No fallback model call happened
+        assert "inclusionai/ling-3.1-flash" not in seen
+        assert set(seen) == {"primary/model"}
+
+    def test_non_retryable_error_does_not_trigger_fallback(self):
+        """A non-retryable error (auth) returns immediately — no fallback call."""
+        mod, _ = _reload_llm(self._FALLBACK_ENV)
+        call_structured = mod.call_structured
+
+        client = MagicMock()
+        client.chat.completions.create.side_effect = RuntimeError("auth error")
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(
+                client, "primary/model", "sys", "usr", _Simple
+            )
+
+        assert result is None
+        assert "LLM call failed" in err
+        assert client.chat.completions.create.call_count == 1
+
+    def test_fallback_model_read_from_env(self):
+        """FALLBACK_MODEL is read from the environment at import/reload time."""
+        mod, _ = _reload_llm(self._FALLBACK_ENV)
+        assert mod.FALLBACK_MODEL == "inclusionai/ling-3.1-flash"
+
+
+# ── 10. Transient errors + lenient JSON parsing ───────────────────────────────
+
+class TestTransientErrorsAndParsing:
+    """
+    Covers the three bugs found in the first live run:
+      - connection errors must be retried, not fail the agent on attempt 1
+      - literal control characters (newlines) inside JSON strings must parse
+      - markdown code fences around JSON must be stripped before parsing
+    """
+
+    def test_connection_error_retried_then_succeeds(self):
+        """A connection error is transient → retried, then succeeds."""
+        mod, _ = _reload_llm({"LLM_API_KEY": "k", "FALLBACK_MODEL": ""})
+        call_structured = mod.call_structured
+
+        client = MagicMock()
+        client.chat.completions.create.side_effect = [
+            RuntimeError("Connection error."),
+            _make_completion('{"value": 5}'),
+        ]
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"), \
+             patch("time.sleep"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple, step_name="ConnRetry"
+            )
+
+        assert err is None, err
+        assert result == _Simple(value=5)
+        assert client.chat.completions.create.call_count == 2
+
+    def test_connection_error_always_fails_returns_error(self):
+        """Persistent connection errors exhaust retries and return an error."""
+        mod, _ = _reload_llm({"LLM_API_KEY": "k", "FALLBACK_MODEL": ""})
+        call_structured = mod.call_structured
+        MAX_RETRIES = mod.MAX_RETRIES
+
+        seen: list[str] = []
+        client = MagicMock()
+
+        def _create(**kwargs):
+            seen.append(kwargs.get("model", ""))
+            raise RuntimeError("Connection error.")
+
+        client.chat.completions.create.side_effect = _create
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"), \
+             patch("time.sleep"):
+            result, err = call_structured(
+                client, "any-model", "sys", "usr", _Simple
+            )
+
+        assert result is None
+        assert err is not None
+        # Retried across all outer attempts, no fallback model ever called
+        assert client.chat.completions.create.call_count > MAX_RETRIES
+        assert set(seen) == {"any-model"}
+
+    def test_connection_error_on_final_attempt_reaches_fallback(self):
+        """Connection errors, like 503, must fall through to FALLBACK_MODEL."""
+        mod, _ = _reload_llm({
+            "LLM_API_KEY": "k",
+            "FALLBACK_MODEL": "inclusionai/ling-3.1-flash",
+        })
+        call_structured = mod.call_structured
+
+        client = MagicMock()
+
+        def _create(**kwargs):
+            if kwargs.get("model") == "inclusionai/ling-3.1-flash":
+                return _make_completion('{"value": 3}')
+            raise RuntimeError("Connection error.")
+
+        client.chat.completions.create.side_effect = _create
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"), \
+             patch("time.sleep"):
+            result, err = call_structured(
+                client, "primary/model", "sys", "usr", _Simple, step_name="ConnFallback"
+            )
+
+        assert err is None, err
+        assert result == _Simple(value=3)
+        models = [
+            c.kwargs["model"]
+            for c in client.chat.completions.create.call_args_list
+        ]
+        assert models[-1] == "inclusionai/ling-3.1-flash"
+
+    def test_json_with_literal_newline_parses(self):
+        """Literal control characters inside JSON strings are accepted."""
+        mod, _ = _reload_llm({"LLM_API_KEY": "k", "FALLBACK_MODEL": ""})
+        call_structured = mod.call_structured
+
+        raw = '{"value": "line1' + chr(10) + 'line2"}'
+        client = MagicMock()
+        client.chat.completions.create.return_value = _make_completion(raw)
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(client, "m", "sys", "usr", _Text)
+
+        assert err is None, err
+        assert result == _Text(value="line1\nline2")
+
+    def test_markdown_fenced_json_parses(self):
+        """JSON wrapped in ```json fences is unwrapped before parsing."""
+        mod, _ = _reload_llm({"LLM_API_KEY": "k", "FALLBACK_MODEL": ""})
+        call_structured = mod.call_structured
+
+        raw = '```json\n{"value": 5}\n```'
+        client = MagicMock()
+        client.chat.completions.create.return_value = _make_completion(raw)
+
+        with patch("app.llm._cache_get", return_value=None), \
+             patch("app.llm._cache_set"):
+            result, err = call_structured(client, "m", "sys", "usr", _Simple)
+
+        assert err is None, err
+        assert result == _Simple(value=5)

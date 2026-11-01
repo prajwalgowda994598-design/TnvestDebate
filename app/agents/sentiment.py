@@ -91,6 +91,9 @@ def run_sentiment_analyst(state: GraphState) -> dict:
         }
 
     evidence_text, n_news, n_filing = _filter_evidence(state)
+    
+    # Track reachable sources
+    reachable = list(set(ev.type for ev in state.evidence_pack if ev.type in ("news", "filing")))
 
     # Build an honest source description for the prompt
     if n_news == 0 and n_filing == 0:
@@ -121,6 +124,7 @@ def run_sentiment_analyst(state: GraphState) -> dict:
         system_prompt=SYSTEM_PROMPT,
         user_prompt=user_prompt,
         response_model=SentimentBrief,
+        step_name="SentimentAnalyst",
     )
 
     if err_msg:
@@ -151,4 +155,5 @@ def run_sentiment_analyst(state: GraphState) -> dict:
         "sentiment_brief": brief,
         "fetch_errors": errors,
         "trace": state.trace + [trace_entry],
+        "reachable_sources": {**state.reachable_sources, "SentimentAnalyst": reachable},
     }

@@ -80,6 +80,9 @@ def run_news_analyst(state: GraphState) -> dict:
     evidence_text = _filter_evidence(state)
     n_news    = sum(1 for ev in state.evidence_pack if ev.type == "news")
     n_filing  = sum(1 for ev in state.evidence_pack if ev.type == "filing")
+    
+    # Track reachable sources
+    reachable = list(set(ev.type for ev in state.evidence_pack if ev.type in ("news", "filing")))
 
     user_prompt = (
         f"Company ticker: {state.ticker}\n\n"
@@ -95,6 +98,7 @@ def run_news_analyst(state: GraphState) -> dict:
         system_prompt=SYSTEM_PROMPT,
         user_prompt=user_prompt,
         response_model=NewsBrief,
+        step_name="NewsAnalyst",
     )
 
     if err_msg:
@@ -126,4 +130,5 @@ def run_news_analyst(state: GraphState) -> dict:
         "news_brief": brief,
         "fetch_errors": errors,
         "trace": state.trace + [trace_entry],
+        "reachable_sources": {**state.reachable_sources, "NewsAnalyst": reachable},
     }

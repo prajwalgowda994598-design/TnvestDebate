@@ -119,6 +119,7 @@ def run_skeptic(state: GraphState) -> dict:
         system_prompt=system,
         user_prompt=user_prompt,
         response_model=Argument,
+        step_name=agent_name,
     )
 
     if err_msg:

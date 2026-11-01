@@ -61,6 +61,9 @@ RETRY_PENALTY  = 0.10      # subtracted from fact_check_pass per retry that fire
 LOW_COVERAGE_THRESHOLD = 0.50  # below this, cap the final score
 LOW_COVERAGE_CAP       = 40    # maximum score when coverage is below threshold
 
+# Partial debate penalty per failed agent (points subtracted from final 0-100 score)
+PARTIAL_DEBATE_PENALTY = 10
+
 # Weights when all five components are available.
 # Individual components may be excluded; remaining weights are renormalised.
 WEIGHTS = {
@@ -254,6 +257,7 @@ def _signal_agreement(state: GraphState) -> float | None:
 def compute_confidence(
     state: GraphState,
     fc_result: FactCheckResult,
+    failed_agents: Optional[list[str]] = None,
 ) -> ConfidenceBreakdown:
     """
     Compute the heuristic confidence score and return a ConfidenceBreakdown.
@@ -267,7 +271,12 @@ def compute_confidence(
 
     Hard cap:
     - score is capped at LOW_COVERAGE_CAP when coverage < LOW_COVERAGE_THRESHOLD.
+
+    Partial debate penalty:
+    - Each failed agent reduces the final score by PARTIAL_DEBATE_PENALTY points.
     """
+    if failed_agents is None:
+        failed_agents = []
     coverage  = _evidence_coverage(state)
     recency   = _data_recency(state)
     fc_pass   = _fact_check_component(fc_result, state.retry_count)
@@ -313,6 +322,11 @@ def compute_confidence(
     capped = coverage < LOW_COVERAGE_THRESHOLD
     score  = min(raw_score, LOW_COVERAGE_CAP) if capped else raw_score
 
+    # Partial debate penalty: each failed agent reduces score
+    if failed_agents:
+        penalty = len(failed_agents) * PARTIAL_DEBATE_PENALTY
+        score = max(0, score - penalty)
+
     # One-line explanation
     _label = {
         "evidence_coverage": "evidence coverage",
@@ -334,14 +348,20 @@ def compute_confidence(
         else ""
     )
 
+    partial_note = (
+        f" Penalised {len(failed_agents)} failed agent(s): {', '.join(failed_agents)}."
+        if failed_agents
+        else ""
+    )
+
     if score >= 60:
-        explanation = f"Pulled up by strong {best}; limited by weak {worst}.{cap_note}"
+        explanation = f"Pulled up by strong {best}; limited by weak {worst}.{cap_note}{partial_note}"
     elif score >= 40:
-        explanation = f"Moderate confidence: {best} is solid but {worst} is weak.{cap_note}"
+        explanation = f"Moderate confidence: {best} is solid but {worst} is weak.{cap_note}{partial_note}"
     else:
         explanation = (
             f"Low confidence: {worst} is the main drag; treat verdict with caution."
-            + cap_note
+            + cap_note + partial_note
         )
 
     return ConfidenceBreakdown(

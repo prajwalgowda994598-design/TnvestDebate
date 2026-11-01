@@ -111,6 +111,7 @@ def run_judge(state: GraphState) -> dict:
         system_prompt=SYSTEM_PROMPT,
         user_prompt=user_prompt,
         response_model=JudgeVerdict,
+        step_name="Judge",
     )
 
     if err_msg:

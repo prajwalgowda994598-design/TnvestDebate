@@ -7,13 +7,14 @@ Design notes:
 - Returns raw dicts; the Researcher agent converts these into Evidence items.
 - Never raises on missing data — returns None for unavailable fields so the
   caller can log them in fetch_errors and degrade gracefully.
-- Supports US tickers (AAPL), Indian NSE (.NS) and BSE (.BO) tickers.
-  EDGAR filings are NOT attempted for .NS / .BO tickers (handled in edgar.py).
+- Indian NSE (.NS) and BSE (.BO) tickers only.
 """
 
 from __future__ import annotations
 
 import logging
+import re
+import time
 from datetime import date, timedelta
 from typing import Any, Optional
 
@@ -52,23 +53,55 @@ FUNDAMENTAL_KEYS: dict[str, str] = {
 PRICE_HISTORY_DAYS = 365
 
 
-def fetch_price_history(
-    ticker: str,
-) -> tuple[list[dict[str, Any]], Optional[str]]:
-    """
-    Returns (rows, error_message).
+VALID_SUFFIXES = (".NS", ".BO")
+INVALID_SUFFIX = ".NE"  # common typo for .NS
 
-    Each row: {"date": date, "open": float, "high": float,
-               "low": float, "close": float, "volume": int}
-    error_message is None on success; a description string on failure.
+
+def normalize_ticker(raw: str) -> str:
+    """
+    Normalize user input to a valid yfinance symbol for Indian markets.
+
+    Rules:
+    - Uppercase, strip whitespace
+    - If no suffix and not starting with ^, add ".NS"
+    - Treat ".NE" as typo for ".NS"
+    - Allow only ".NS" and ".BO" suffixes
+    - Reject other suffixes (e.g. ".L", ".TO", ".US") with ValueError
+    """
+    s = raw.strip().upper()
+    if not s:
+        raise ValueError("ticker must not be empty")
+
+    # Handle .NE typo
+    if s.endswith(INVALID_SUFFIX):
+        s = s[:-3] + ".NS"
+
+    # Already has a valid suffix
+    if s.endswith(VALID_SUFFIXES) or s.startswith("^"):
+        return s
+
+    # No suffix → default to NSE
+    if "." not in s:
+        return s + ".NS"
+
+    # Has a suffix but not .NS/.BO
+    raise ValueError(
+        f"Invalid ticker suffix. Only .NS (NSE) and .BO (BSE) are supported. Got: {s}"
+    )
+
+
+def validate_ticker(ticker: str) -> tuple[list[dict[str, Any]], Optional[str]]:
+    """
+    Quick validation: fetch a small price history to confirm the ticker exists on NSE/BSE.
+    Returns (rows, error_message). Empty rows = ticker not found.
     """
     end = date.today()
-    start = end - timedelta(days=PRICE_HISTORY_DAYS)
+    start = end - timedelta(days=30)  # 30 days is enough for validation
     try:
         tk = yf.Ticker(ticker)
         hist = tk.history(start=str(start), end=str(end), auto_adjust=True)
         if hist.empty:
-            return [], f"yfinance returned empty price history for {ticker}"
+            return [], f"Ticker not found on NSE/BSE - check the symbol: {ticker}"
         rows = [
             {
                 "date": idx.date(),
@@ -81,9 +114,57 @@ def fetch_price_history(
             for idx, row in hist.iterrows()
         ]
         return rows, None
-    except Exception as exc:  # network error, bad ticker, etc.
-        log.warning("fetch_price_history(%s) failed: %s", ticker, exc)
+    except Exception as exc:
         return [], str(exc)
+
+
+def fetch_price_history(
+    ticker: str,
+) -> tuple[list[dict[str, Any]], Optional[str]]:
+    """
+    Returns (rows, error_message).
+
+    Each row: {"date": date, "open": float, "high": float,
+               "low": float, "close": float, "volume": int}
+    error_message is None on success; a description string on failure.
+    """
+    max_retries = 2
+    backoff_sec = 2
+    end = date.today()
+    start = end - timedelta(days=PRICE_HISTORY_DAYS)
+
+    t0 = time.perf_counter()
+    for attempt in range(max_retries + 1):
+        try:
+            tk = yf.Ticker(ticker)
+            hist = tk.history(start=str(start), end=str(end), auto_adjust=True)
+            if hist.empty:
+                return [], f"yfinance returned empty price history for {ticker}"
+            rows = [
+                {
+                    "date": idx.date(),
+                    "open": float(row["Open"]),
+                    "high": float(row["High"]),
+                    "low": float(row["Low"]),
+                    "close": float(row["Close"]),
+                    "volume": int(row["Volume"]),
+                }
+                for idx, row in hist.iterrows()
+            ]
+            elapsed = time.perf_counter() - t0
+            print(f"[timing] fetch_price_history({ticker}): {elapsed:.1f}s")
+            return rows, None
+        except Exception as exc:  # network error, bad ticker, etc.
+            if attempt < max_retries:
+                log.warning("fetch_price_history(%s) failed (attempt %d/%d): %s",
+                            ticker, attempt + 1, max_retries + 1, exc)
+                time.sleep(backoff_sec * (attempt + 1))
+                continue
+            log.warning("fetch_price_history(%s) failed after %d retries: %s",
+                        ticker, max_retries + 1, exc)
+            elapsed = time.perf_counter() - t0
+            print(f"[timing] fetch_price_history({ticker}) failed: {elapsed:.1f}s")
+            return [], str(exc)
 
 
 def fetch_fundamentals(
@@ -95,10 +176,13 @@ def fetch_fundamentals(
     fundamentals_dict maps our label → value (could be None if unavailable).
     errors is a list of descriptions for values that could not be fetched.
     """
+    t0 = time.perf_counter()
     try:
         info = yf.Ticker(ticker).info
     except Exception as exc:
         log.warning("fetch_fundamentals(%s) failed: %s", ticker, exc)
+        elapsed = time.perf_counter() - t0
+        print(f"[timing] fetch_fundamentals({ticker}) failed: {elapsed:.1f}s")
         return {}, [f"yfinance .info fetch failed for {ticker}: {exc}"]
 
     result: dict[str, Any] = {}
@@ -111,6 +195,8 @@ def fetch_fundamentals(
         else:
             result[label] = val
 
+    elapsed = time.perf_counter() - t0
+    print(f"[timing] fetch_fundamentals({ticker}): {elapsed:.1f}s")
     return result, errors
 
 

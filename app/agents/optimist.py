@@ -20,7 +20,7 @@ from app.llm import REASONING_MODEL, call_structured, reasoning_client
 log = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """\
-You are an equity research analyst making the bull case for a stock.
+You are an equity research analyst making the bull case for an Indian stock (NSE/BSE).
 Your job is to build the strongest HONEST argument for investing.
 
 Rules:
@@ -29,6 +29,9 @@ Rules:
 - "Honest" means: acknowledge real risks exist but argue they are manageable.
 - Aim for 4-6 specific, number-backed claims.
 - Do NOT produce a rebuttal field on the first pass — leave it null.
+- Express monetary values in ₹ (rupees) using lakh/crore conventions:
+  1 lakh = ₹1,00,000; 1 crore = ₹1,00,00,000.
+  Example: "Market Cap: ₹12.5 lakh cr" or "Revenue: ₹85,000 cr".
 """
 
 REBUTTAL_SYSTEM_PROMPT = """\
@@ -110,6 +113,7 @@ def run_optimist(state: GraphState) -> dict:
         system_prompt=system,
         user_prompt=user_prompt,
         response_model=Argument,
+        step_name=agent_name,
     )
 
     if err_msg:

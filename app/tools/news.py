@@ -5,6 +5,7 @@ Fetches recent headlines from RSS / Google News.
 
 Design notes:
 - Primary source: Google News RSS (no API key required).
+- Search queries are India-focused: "<company> NSE" / "<company> share"
 - Deduplication is done entirely in Python (normalize-and-hash + rapidfuzz
   fuzzy matching).  The LLM is called as an *optional* cleanup step only if
   OPENROUTER_API_KEY is set; if the call fails, we record the error in
@@ -18,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
 import unicodedata
 from datetime import date, datetime, timezone
 from typing import Optional
@@ -28,11 +30,22 @@ from rapidfuzz import fuzz
 log = logging.getLogger(__name__)
 
 GOOGLE_NEWS_RSS = (
-    "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
+    "https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
 )
 MAX_HEADLINES = 30  # fetch this many before dedup
 KEEP_HEADLINES = 15  # keep this many after dedup
 FUZZY_THRESHOLD = 85  # rapidfuzz ratio threshold for near-duplicate detection
+
+
+def _build_india_query(ticker: str, company_name: Optional[str] = None) -> str:
+    """
+    Build an India-focused search query for Google News RSS.
+    Prefers company name + "NSE" or "share" for better Indian market coverage.
+    """
+    base = company_name or ticker
+    # Remove common suffixes like "Ltd.", "Limited", "Inc." for cleaner query
+    base = re.sub(r"\s+(Ltd\.?|Limited|Inc\.?|Corp\.?|Company)\.?$", "", base, flags=re.IGNORECASE).strip()
+    return f"{base} NSE share"
 
 
 # ── Normalisation helpers ──────────────────────────────────────────────────────
@@ -134,6 +147,7 @@ def _llm_cleanup(
         + "\n".join(f"- {t}" for t in titles)
     )
     try:
+        t0 = time.perf_counter()
         resp = llm_client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
@@ -149,6 +163,8 @@ def _llm_cleanup(
         # If the LLM returned garbage (empty set), fall back to input
         if not cleaned:
             return headlines, "LLM cleanup returned empty list; using Python-deduped"
+        elapsed = time.perf_counter() - t0
+        print(f"[timing] News LLM cleanup: {elapsed:.1f}s")
         return cleaned, None
     except Exception as exc:
         return headlines, f"LLM news cleanup failed: {exc}"
@@ -169,17 +185,22 @@ def fetch_headlines(
     Each headline: {"title": str, "source": str, "url": str, "date": date}
     errors: human-readable descriptions of anything that went wrong.
     """
+    t0 = time.perf_counter()
     errors: list[str] = []
-    query = company_name or ticker
+    query = _build_india_query(ticker, company_name)
     url = GOOGLE_NEWS_RSS.format(query=query.replace(" ", "+"))
 
     try:
         feed = feedparser.parse(url)
         if feed.bozo and not feed.entries:
             errors.append(f"RSS feed parse error for {ticker}: {feed.bozo_exception}")
+            elapsed = time.perf_counter() - t0
+            print(f"[timing] fetch_headlines({ticker}) failed: {elapsed:.1f}s")
             return [], errors
     except Exception as exc:
         errors.append(f"news fetch failed for {ticker}: {exc}")
+        elapsed = time.perf_counter() - t0
+        print(f"[timing] fetch_headlines({ticker}) failed: {elapsed:.1f}s")
         return [], errors
 
     raw: list[dict] = []
@@ -212,4 +233,6 @@ def fetch_headlines(
         if llm_err:
             errors.append(llm_err)
 
+    elapsed = time.perf_counter() - t0
+    print(f"[timing] fetch_headlines({ticker}): {elapsed:.1f}s")
     return deduped, errors
