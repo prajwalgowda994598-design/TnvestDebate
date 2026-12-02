@@ -146,3 +146,13 @@ class TestFetchHeadlines:
         # Headlines should still be returned (fallback to Python-deduped)
         assert len(headlines) > 0
         assert any("LLM" in e or "failed" in e.lower() for e in errors)
+
+    def test_uses_us_query_for_us_ticker_and_india_query_for_ns_ticker(self):
+        from app.tools.news import _build_rss_url
+
+        us_url = _build_rss_url("AAPL")
+        in_url = _build_rss_url("RELIANCE.NS")
+        assert "gl=US" in us_url
+        assert "AAPL+stock" in us_url
+        assert "gl=IN" in in_url
+        assert "RELIANCE+NSE+share" in in_url

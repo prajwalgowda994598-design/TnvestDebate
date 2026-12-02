@@ -497,8 +497,8 @@ vars):
 ```env
 LLM_BASE_URL=https://openrouter.ai/api/v1
 LLM_API_KEY=sk-or-v1-your-key-here
-LLM_MODEL_FAST=deepseek/deepseek-chat:free
-LLM_MODEL_REASONING=deepseek/deepseek-chat:free
+LLM_MODEL_FAST=google/gemma-4-31b-it:free
+LLM_MODEL_REASONING=google/gemma-4-31b-it:free
 ```
 
 Get a free key at <https://openrouter.ai> → Keys → Create key.

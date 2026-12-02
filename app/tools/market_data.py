@@ -90,32 +90,54 @@ def normalize_ticker(raw: str) -> str:
     )
 
 
+# Calendar days of history used by the pre-run ticker validation.
+# Small window keeps the check fast (a couple of seconds at most).
+TICKER_VALIDATE_DAYS = 30
+
+
 def validate_ticker(ticker: str) -> tuple[list[dict[str, Any]], Optional[str]]:
     """
-    Quick validation: fetch a small price history to confirm the ticker exists on NSE/BSE.
-    Returns (rows, error_message). Empty rows = ticker not found.
+    Fail-fast check run BEFORE the debate: confirm the ticker has recent
+    price history on NSE/BSE.  A 30-day window is enough to prove the
+    symbol exists and is actively listed.
+
+    Returns (rows, error_message).
+    - rows non-empty  → ticker is valid.
+    - error_message    → human-readable reason, starts with
+      "Ticker not found or renamed" when the symbol genuinely does not
+      resolve, or a distinct message when the data source was unreachable
+      (so users aren't told to rename a ticker when the network is down).
     """
     end = date.today()
-    start = end - timedelta(days=30)  # 30 days is enough for validation
+    start = end - timedelta(days=TICKER_VALIDATE_DAYS)
     try:
         tk = yf.Ticker(ticker)
         hist = tk.history(start=str(start), end=str(end), auto_adjust=True)
-        if hist.empty:
-            return [], f"Ticker not found on NSE/BSE - check the symbol: {ticker}"
-        rows = [
-            {
-                "date": idx.date(),
-                "open": float(row["Open"]),
-                "high": float(row["High"]),
-                "low": float(row["Low"]),
-                "close": float(row["Close"]),
-                "volume": int(row["Volume"]),
-            }
-            for idx, row in hist.iterrows()
-        ]
-        return rows, None
     except Exception as exc:
-        return [], str(exc)
+        log.warning("validate_ticker(%s) network error: %s", ticker, exc)
+        # Unreachable source ≠ unknown ticker — say so explicitly.
+        return [], (
+            f"Could not validate ticker '{ticker}': the exchange data source "
+            f"is unreachable ({type(exc).__name__}). Try again in a moment."
+        )
+    if hist.empty:
+        return [], (
+            f"Ticker not found or renamed on NSE/BSE: '{ticker}'. "
+            "Check the exact symbol (e.g. RELIANCE → RELIANCE.NS) — "
+            "the debate was not started."
+        )
+    rows = [
+        {
+            "date": idx.date(),
+            "open": float(row["Open"]),
+            "high": float(row["High"]),
+            "low": float(row["Low"]),
+            "close": float(row["Close"]),
+            "volume": int(row["Volume"]),
+        }
+        for idx, row in hist.iterrows()
+    ]
+    return rows, None
 
 
 def fetch_price_history(

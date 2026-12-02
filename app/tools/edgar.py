@@ -70,8 +70,10 @@ def _get_cik(ticker: str) -> tuple[Optional[int], Optional[str]]:
         return None, f"EDGAR CIK lookup failed for {ticker}: {exc}"
 
 
-def _get_recent_filing_url(cik: int, form: str) -> tuple[Optional[str], Optional[str]]:
-    """Return the URL of the primary document of the most recent filing."""
+def _get_recent_filing_url(
+    cik: int, form: str
+) -> tuple[Optional[str], Optional[date], Optional[str]]:
+    """Return (url, filing_date, error) for the most recent matching filing."""
     try:
         url = EDGAR_SUBMISSIONS_URL.format(cik=cik)
         resp = requests.get(url, headers={"User-Agent": _user_agent()}, timeout=10)
@@ -82,16 +84,23 @@ def _get_recent_filing_url(cik: int, form: str) -> tuple[Optional[str], Optional
         forms = filings.get("form", [])
         acc_nums = filings.get("accessionNumber", [])
         docs_list = filings.get("primaryDocument", [])
+        filing_dates = filings.get("filingDate", [])
 
-        for form_type, acc, doc in zip(forms, acc_nums, docs_list):
+        for idx, (form_type, acc, doc) in enumerate(zip(forms, acc_nums, docs_list)):
             if form_type == form:
                 acc_clean = acc.replace("-", "")
-                url = f"{EDGAR_DOC_BASE}/{cik}/{acc_clean}/{doc}"
-                return url, None
+                doc_url = f"{EDGAR_DOC_BASE}/{cik}/{acc_clean}/{doc}"
+                fdate: Optional[date] = None
+                if idx < len(filing_dates) and filing_dates[idx]:
+                    try:
+                        fdate = date.fromisoformat(filing_dates[idx])
+                    except ValueError:
+                        fdate = None
+                return doc_url, fdate, None
 
-        return None, f"No {form} filing found in EDGAR submissions for CIK {cik}"
+        return None, None, f"No {form} filing found in EDGAR submissions for CIK {cik}"
     except Exception as exc:
-        return None, f"EDGAR submissions lookup failed for CIK {cik}: {exc}"
+        return None, None, f"EDGAR submissions lookup failed for CIK {cik}: {exc}"
 
 
 def fetch_filing_excerpts(
@@ -123,7 +132,7 @@ def fetch_filing_excerpts(
         print(f"[timing] fetch_filing_excerpts({ticker}) failed: {elapsed:.1f}s")
         return [], errors
 
-    filing_url, err = _get_recent_filing_url(cik, form)
+    filing_url, filing_date, err = _get_recent_filing_url(cik, form)
     if err:
         errors.append(err)
         elapsed = time.perf_counter() - t0
@@ -147,7 +156,7 @@ def fetch_filing_excerpts(
             if len(chunk) > 100:  # skip nearly-empty chunks
                 excerpts.append(
                     {
-                        "date": date.today(),  # filing date unknown at this stage
+                        "date": filing_date or date.today(),
                         "form": form,
                         "text": chunk,
                     }

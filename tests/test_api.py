@@ -32,6 +32,16 @@ from app.graph.state import (
 
 # ── Fixtures ───────────────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def mock_ticker_validation():
+    """
+    Default: /analyze's pre-run ticker validation succeeds for every test.
+    Tests that specifically exercise validation behaviour re-patch
+    app.api.validate_ticker inside the test (inner patch wins).
+    """
+    with patch("app.api.validate_ticker", return_value=([{"close": 100.0}], None)):
+        yield
+
 def _mock_final_state(ticker: str = "TEST", run_id: str = "test-run-id") -> GraphState:
     """Build a realistic completed GraphState for mocking."""
     ev = Evidence(
@@ -132,14 +142,14 @@ class TestAnalyze:
     def test_returns_run_id_with_token(self, client):
         headers = _register_and_auth(client, "analyzetest@x.com")
         with patch("app.api.debate_graph") as mock_graph:
-            final = _mock_final_state()
+            final = _mock_final_state(ticker="RELIANCE.NS")
             mock_graph.invoke.return_value = final.model_dump()
-            resp = client.post("/analyze", json={"ticker": "AAPL"}, headers=headers)
+            resp = client.post("/analyze", json={"ticker": "RELIANCE.NS"}, headers=headers)
 
         assert resp.status_code == 200
         data = resp.json()
         assert "run_id" in data
-        assert data["ticker"] == "AAPL"
+        assert data["ticker"] == "RELIANCE.NS"
         assert "message" in data
 
     def test_rejects_empty_ticker(self, client):
@@ -152,12 +162,12 @@ class TestAnalyze:
     def test_normalises_ticker_to_uppercase(self, client):
         headers = _register_and_auth(client, "upper@x.com")
         with patch("app.api.debate_graph") as mock_graph:
-            final = _mock_final_state(ticker="MSFT")
+            final = _mock_final_state(ticker="TCS.NS")
             mock_graph.invoke.return_value = final.model_dump()
-            resp = client.post("/analyze", json={"ticker": "msft"}, headers=headers)
+            resp = client.post("/analyze", json={"ticker": "tcs.ns"}, headers=headers)
 
         assert resp.status_code == 200
-        assert resp.json()["ticker"] == "MSFT"
+        assert resp.json()["ticker"] == "TCS.NS"
 
     def test_run_by_user_a_not_in_user_b_traces(self, client):
         """A run started by user A must not appear in user B's /traces list."""
@@ -418,3 +428,149 @@ class TestRunDebateFailedRun:
         assert "verdict"    not in emitted_events, "verdict must NOT be emitted on failure"
         assert "confidence" not in emitted_events, "confidence must NOT be emitted on failure"
         assert "done"       in emitted_events,  "done event must still be emitted"
+
+    def test_live_stream_emits_evidence_and_debate_update(self):
+        """When debate_graph.stream() yields node updates, SSE emits evidence, debate_update, and trace_entry live."""
+        import asyncio
+        import app.api as api_module
+
+        final = _mock_final_state(ticker="TCS.NS", run_id="stream-live-run")
+        chunks = [
+            {"researcher": {"evidence_pack": final.evidence_pack, "trace": [final.trace[0]]}},
+            {"optimist": {
+                "bull_case": Argument(claims=["P/E is 28.5 (E1)"]),
+                "trace": [final.trace[0], final.trace[1]],
+            }},
+            {"judge": {
+                "verdict": final.verdict,
+                "trace": final.trace[:3],
+            }},
+            {"confidence": {
+                "confidence": final.confidence,
+                "trace": final.trace,
+            }},
+        ]
+
+        emitted: list[tuple[str, object]] = []
+
+        def capturing_enqueue(loop, rid, event, data):
+            if rid == final.run_id:
+                emitted.append((event, data))
+
+        with patch("app.api.debate_graph") as mock_graph, \
+             patch("app.api._enqueue", side_effect=capturing_enqueue), \
+             patch("app.api.save_trace"):
+            mock_graph.stream.return_value = iter(chunks)
+
+            loop = asyncio.new_event_loop()
+            try:
+                api_module._run_debate(final.run_id, "TCS.NS", loop, user_id=None)
+            finally:
+                loop.close()
+
+        names = [e[0] for e in emitted]
+        assert "evidence" in names
+        assert "debate_update" in names
+        assert names.count("trace_entry") == len(final.trace)
+        assert "verdict" in names
+        assert "confidence" in names
+        assert names[-1] == "done"
+
+
+# ── Fail fast on bad tickers ──────────────────────────────────────────────────
+
+class TestTickerFailFast:
+    """
+    /analyze must reject unknown tickers with a clear message within seconds,
+    BEFORE any agents (debate graph) are started.  The debate must never run
+    for a symbol with no price history on NSE/BSE.
+    """
+
+    def test_rejects_unknown_ticker_immediately(self, client, tmp_path):
+        """Empty price history → 400 with 'ticker not found or renamed' wording."""
+        import time
+        with patch("app.api.validate_ticker",
+                   return_value=([], "Ticker not found or renamed on NSE/BSE: 'NOPE.NS'. The debate was not started.")), \
+             patch("app.api._REQUIRE_AUTH", False), \
+             patch("app.api.debate_graph") as mock_graph:
+            start = time.perf_counter()
+            resp = client.post("/analyze", json={"ticker": "NOPE"}, headers={})
+            elapsed = time.perf_counter() - start
+
+        assert resp.status_code == 400
+        assert "ticker not found or renamed" in resp.json()["detail"].lower()
+        assert "NOPE" in resp.json()["detail"]
+        # The debate must NOT have started
+        assert not mock_graph.invoke.called
+        # The rejection itself must be fast (no agent work): well under 10 s
+        assert elapsed < 10
+
+    def test_rejects_bad_suffix_in_norm_step(self, client):
+        """Unsupported suffixes like .L are rejected by normalize_ticker."""
+        with patch("app.api._REQUIRE_AUTH", False), \
+             patch("app.api.debate_graph") as mock_graph:
+            resp = client.post("/analyze", json={"ticker": "RIL.L"})
+        assert resp.status_code == 400
+        assert "Only .NS" in resp.json()["detail"]
+        assert not mock_graph.invoke.called
+
+    def test_validation_timeout_does_not_block_request(self, client):
+        """
+        A hung data source must not stall /analyze: the endpoint gives up
+        after _VALIDATE_TIMEOUT_SEC and returns 503.
+        """
+        import time
+
+        def _hung_validate(ticker):
+            time.sleep(5)
+            return ([{"close": 1.0}], None)
+
+        with patch("app.api.validate_ticker", side_effect=_hung_validate), \
+             patch("app.api._VALIDATE_TIMEOUT_SEC", 0.2), \
+             patch("app.api._REQUIRE_AUTH", False), \
+             patch("app.api.debate_graph") as mock_graph:
+            start = time.perf_counter()
+            resp = client.post("/analyze", json={"ticker": "RELIANCE"}, headers={})
+            elapsed = time.perf_counter() - start
+
+        assert resp.status_code == 503
+        assert "too slow" in resp.json()["detail"]
+        assert elapsed < 5
+        assert not mock_graph.invoke.called
+
+    def test_network_error_message_is_distinct(self, client):
+        """
+        An unreachable data source must NOT be reported as 'ticker not found'
+        so users don't rename a perfectly valid symbol.
+        """
+        with patch("app.api.validate_ticker",
+                   return_value=(
+                       [],
+                       "Could not validate ticker 'RELIANCE.NS': the exchange "
+                       "data source is unreachable (ConnectionError). "
+                       "Try again in a moment.",
+                   )), \
+             patch("app.api._REQUIRE_AUTH", False):
+            resp = client.post("/analyze", json={"ticker": "RELIANCE"})
+
+        assert resp.status_code == 400
+        detail = resp.json()["detail"].lower()
+        assert "unreachable" in detail
+        assert "ticker not found" not in detail
+
+    def test_typo_suffix_ne_maps_to_ns(self, client):
+        """RELIANCE.NE (typo) normalises to RELIANCE.NS before validation."""
+        captured: dict = {}
+
+        def _capture(ticker):
+            captured["ticker"] = ticker
+            return ([{"close": 100.0}], None)
+
+        with patch("app.api.validate_ticker", side_effect=_capture), \
+             patch("app.api._REQUIRE_AUTH", False), \
+             patch("app.api.debate_graph") as mock_graph:
+            mock_graph.invoke.return_value = _mock_final_state(ticker="RELIANCE.NS").model_dump()
+            resp = client.post("/analyze", json={"ticker": "RELIANCE.NE"})
+
+        assert resp.status_code == 200
+        assert captured.get("ticker") == "RELIANCE.NS"

@@ -142,3 +142,63 @@ class TestFetchFundamentals:
         assert "Forward P/E" in result
         # the None should be recorded in errors
         assert any("Trailing P/E" in e for e in errors)
+
+
+# ── Ticker normalisation + pre-run validation (fail fast) ─────────────────────
+
+from app.tools.market_data import normalize_ticker, validate_ticker
+
+
+class TestNormalizeTicker:
+    def test_bare_ticker_gets_nse_suffix(self):
+        assert normalize_ticker("reliance") == "RELIANCE.NS"
+
+    def test_ns_ticker_untouched(self):
+        assert normalize_ticker("RELIANCE.NS") == "RELIANCE.NS"
+
+    def test_bse_ticker_untouched(self):
+        assert normalize_ticker("BAJFINANCL.BO") == "BAJFINANCL.BO"
+
+    def test_ne_typo_becomes_ns(self):
+        assert normalize_ticker("RELIANCE.NE") == "RELIANCE.NS"
+
+    def test_empty_raises(self):
+        with pytest.raises(ValueError):
+            normalize_ticker("   ")
+
+    def test_unsupported_suffix_raises(self):
+        with pytest.raises(ValueError, match="Only .NS"):
+            normalize_ticker("AAPL.L")
+        with pytest.raises(ValueError, match="Only .NS"):
+            normalize_ticker("BABA.US")
+
+
+class TestValidateTicker:
+    def test_returns_rows_for_valid_ticker(self):
+        mock_ticker = MagicMock()
+        mock_ticker.history.return_value = _make_history_df(5)
+        with patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker):
+            rows, err = validate_ticker("RELIANCE.NS")
+        assert err is None
+        assert len(rows) == 5
+        assert mock_ticker.history.call_args.kwargs.get("auto_adjust") is True
+
+    def test_empty_history_reports_ticker_not_found(self):
+        mock_ticker = MagicMock()
+        mock_ticker.history.return_value = pd.DataFrame()
+        with patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker):
+            rows, err = validate_ticker("TOTALLY.BOGUS.NS")
+        assert rows == []
+        assert err is not None
+        assert "ticker not found or renamed" in err.lower()
+
+    def test_unreachable_source_reports_distinct_message(self):
+        mock_ticker = MagicMock()
+        mock_ticker.history.side_effect = Exception("connexion refused")
+        with patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker):
+            rows, err = validate_ticker("RELIANCE.NS")
+        assert rows == []
+        assert err is not None
+        low = err.lower()
+        assert "unreachable" in low
+        assert "ticker not found" not in low

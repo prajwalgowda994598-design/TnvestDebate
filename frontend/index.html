@@ -10,16 +10,24 @@
 
 :root {
   --bg:           #1a1a1a;
+  --surface:      #232323;
+  --surface2:     #2c2c2c;
   --card:         #232323;
   --card-border:  #4ade80;
+  --border:       rgba(255,255,255,.10);
+  --border2:      rgba(255,255,255,.18);
   --text:         #f5f5f5;
   --muted:        #a3a3a3;
   --muted2:       #737373;
   --accent:       #4ade80;
+  --accent-d:     #22c55e;
+  --accent-bg:    rgba(74,222,128,.12);
   --accent-text:  #1a1a1a;
   --green:        #22c55e;
   --amber:        #fbbf24;
   --red:          #ef4444;
+  --red-bg:       rgba(239,68,68,.12);
+  --purple:       #c084fc;
   --radius:       18px;
   --radius-sm:    10px;
   --shadow:       0 8px 32px rgba(0,0,0,.5);
@@ -1044,6 +1052,12 @@ footer a { color: var(--muted); text-decoration: none; }
       <div id="status"></div>
     </div>
 
+    <!-- Live Debate Transcript -->
+    <div id="transcriptCard" class="card" style="display:none">
+      <div class="rationale-title">Live Debate Transcript</div>
+      <div id="transcriptFeed" class="transcript"></div>
+    </div>
+
     <!-- Verdict -->
     <div id="verdictCard" style="display:none">
       <div class="verdict-header">
@@ -1054,6 +1068,9 @@ footer a { color: var(--muted); text-decoration: none; }
         </div>
       </div>
       <div id="verdictReasoning" class="reasoning"></div>
+      <div id="verdictPoints" class="two-col" style="display:none; margin-top: 18px;"></div>
+      <div id="verdictRisks" class="risks-section" style="display:none;"></div>
+      <div id="verdictSubscores" class="subscores" style="display:none;"></div>
     </div>
 
     <!-- Decision & Rationale Card -->
@@ -1064,7 +1081,7 @@ footer a { color: var(--muted); text-decoration: none; }
 
     <!-- Evidence Summary Card -->
     <div id="evidenceCard" class="card rationale-card" style="display:none">
-      <div class="rationale-title">Evidence Summary</div>
+      <div class="rationale-title">Evidence Pack</div>
       <div id="evidenceBody" class="rationale-body"></div>
     </div>
 
@@ -1077,7 +1094,7 @@ footer a { color: var(--muted); text-decoration: none; }
     <!-- CTA Button -->
     <button id="analyzeAnotherBtn" class="cta-button" style="display:none">Analyze Another Stock</button>
 
-    <!-- Secondary Cards: History & API Keys -->
+    <!-- Secondary Cards: History & API Docs -->
     <div class="secondary-cards" style="display:none" id="secondaryCards">
       <button type="button" class="secondary-card" id="historyCard">
         <span class="secondary-card-icon">
@@ -1088,13 +1105,13 @@ footer a { color: var(--muted); text-decoration: none; }
           <div class="secondary-card-desc">Previous debates & saved traces</div>
         </div>
       </button>
-      <button type="button" class="secondary-card" id="apiKeysCard">
+      <button type="button" class="secondary-card" id="apiDocsCard">
         <span class="secondary-card-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="4" width="4" height="16" rx="1"></rect><path d="M22 20H2v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8"></path></svg>
         </span>
         <div class="secondary-card-content">
-          <div class="secondary-card-title">API Keys</div>
-          <div class="secondary-card-desc">Manage your API credentials</div>
+          <div class="secondary-card-title">API Documentation</div>
+          <div class="secondary-card-desc">Interactive FastAPI Swagger endpoints</div>
         </div>
       </button>
     </div>
@@ -1160,7 +1177,9 @@ footer a { color: var(--muted); text-decoration: none; }
 
 <script>
 // ── Config ────────────────────────────────────────────────────────────────────
-const API_BASE = "http://localhost:8000";
+const API_BASE = (window.location.protocol === "file:")
+  ? "http://localhost:8000"
+  : window.location.origin;
 const JWT_KEY  = "investdebate_jwt";
 const NAME_KEY = "investdebate_name";
 
@@ -1328,6 +1347,8 @@ const analyzeAnotherBtn   = document.getElementById("analyzeAnotherBtn");
 const secondaryCards      = document.getElementById("secondaryCards");
 const statusEl            = document.getElementById("status");
 const pulseEl             = document.getElementById("pulse");
+const transcriptCard      = document.getElementById("transcriptCard");
+const transcriptFeed      = document.getElementById("transcriptFeed");
 const verdictCard         = document.getElementById("verdictCard");
 const rationaleCard       = document.getElementById("rationaleCard");
 const evidenceCard        = document.getElementById("evidenceCard");
@@ -1341,7 +1362,9 @@ const errorsCard          = document.getElementById("errorsCard");
 let currentEvtSource  = null;
 let traceEventCount   = 0;
 let currentTicker     = "";
+let isSubmitting      = false;
 let agentOutputs      = {};  // agentName -> {summary, fullOutput, role, timestamp}
+let evidenceById      = {};  // "E1" -> Evidence dict
 
 function setStatus(msg, cls = "") {
   statusEl.textContent = msg;
@@ -1352,9 +1375,17 @@ function show(el)  { el.style.display = "block"; }
 function hide(el)  { el.style.display = "none"; }
 function clear(el) { el.innerHTML = ""; }
 
+function enableTickerInput() {
+  isSubmitting = false;
+  analyzeBtn.disabled = false;
+  tickerInput.disabled = false;
+  tickerScreen.style.opacity = "1";
+  tickerScreen.style.pointerEvents = "auto";
+}
+
 function resetUI() {
-  [verdictCard, rationaleCard, evidenceCard, agentReportsSection, confCard, runFailedCard, partialDebateCard, errorsCard, analyzeAnotherBtn, secondaryCards].forEach(hide);
-  ["confRows","errorsList","runFailedList","rationaleBody","evidenceBody","agentReportsGrid"]
+  [transcriptCard, verdictCard, rationaleCard, evidenceCard, agentReportsSection, confCard, runFailedCard, partialDebateCard, errorsCard, analyzeAnotherBtn, secondaryCards].forEach(hide);
+  ["transcriptFeed","confRows","errorsList","runFailedList","rationaleBody","evidenceBody","agentReportsGrid","verdictPoints","verdictRisks","verdictSubscores"]
     .forEach(id => clear(document.getElementById(id)));
   document.getElementById("confScore").textContent        = "";
   document.getElementById("confExplain").textContent      = "";
@@ -1364,85 +1395,142 @@ function resetUI() {
   verdictCard.classList.remove("verdict-buy", "verdict-hold", "verdict-avoid");
   traceEventCount = 0;
   agentOutputs = {};
+  evidenceById = {};
   if (currentEvtSource) { currentEvtSource.close(); currentEvtSource = null; }
   setStatus("", "");
-  analyzeBtn.disabled = false;
-  tickerInput.disabled = false;
-  tickerScreen.style.opacity = "1";
-  tickerScreen.style.pointerEvents = "auto";
+  enableTickerInput();
+}
+
+function linkifyCitations(rawText) {
+  let html = escapeHtml(rawText || "");
+  html = html
+    .replace(/\$[\d,.]+[BMK]?/g, m => `<strong>${m}</strong>`)
+    .replace(/₹[\d,.]+\s*(?:lakh|crore|cr)?/gi, m => `<strong>${m}</strong>`)
+    .replace(/\d+(?:\.\d+)?%/g, m => `<strong>${m}</strong>`)
+    .replace(/\d+(?:\.\d+)?\s*bps/gi, m => `<strong>${m}</strong>`)
+    .replace(/\bE(\d+)\b/g, (_, id) => `<span class="evidence-chip" data-eid="${id}">[E${id}]</span>`);
+  return html;
+}
+
+function attachChipHandlers(container) {
+  container.querySelectorAll(".evidence-chip").forEach(chip => {
+    chip.addEventListener("click", () => toggleEvidenceExpand(chip, chip.dataset.eid));
+  });
+}
+
+// ── Render evidence pack ──────────────────────────────────────────────────────
+function renderEvidenceItems(items) {
+  if (!Array.isArray(items) || !items.length) return;
+  items.forEach(ev => {
+    if (ev && ev.id) evidenceById[ev.id] = ev;
+  });
+
+  const evidenceBody = document.getElementById("evidenceBody");
+  const allItems = Object.values(evidenceById);
+  let html = `<p style="color:var(--muted); margin-bottom:12px;">${allItems.length} verified evidence item(s) collected. Click any <code>[E#]</code> chip above to inspect inline.</p>`;
+  allItems.forEach(ev => {
+    const unit = ev.unit ? ` ${escapeHtml(String(ev.unit))}` : "";
+    const valText = typeof ev.value_or_text === "string"
+      ? ev.value_or_text
+      : JSON.stringify(ev.value_or_text);
+    html += `
+      <div style="margin-bottom: 10px; padding: 10px 12px; background: rgba(74,222,128,.04); border: 1px solid rgba(74,222,128,.18); border-radius: 8px;">
+        <div class="evidence-expand-header">[${escapeHtml(ev.id)}] ${escapeHtml(ev.type || "")} · ${escapeHtml(ev.source || "Source")} · ${escapeHtml(String(ev.date || ""))}</div>
+        <div style="color: var(--text); font-weight: 600; margin-bottom: 4px;">${escapeHtml(ev.description || "")}</div>
+        <div style="color: var(--muted); font-size: 13px;">${escapeHtml(valText)}${unit}</div>
+      </div>
+    `;
+  });
+  evidenceBody.innerHTML = html;
+  show(evidenceCard);
 }
 
 // ── Render verdict ────────────────────────────────────────────────────────────
 function renderVerdict(v) {
   const wordEl = document.getElementById("verdictWord");
-  const verdictCard = document.getElementById("verdictCard");
   const dateEl = document.getElementById("verdictDate");
 
-  // Normalize verdict to Buy/Hold/Avoid
   const raw = (v.verdict || "").toString().trim().toLowerCase();
   const normalized = raw === "buy" ? "Buy" : raw === "hold" ? "Hold" : raw === "avoid" ? "Avoid" : "";
 
   wordEl.textContent = normalized;
-
-  // Clear old modifier classes from card
   verdictCard.classList.remove("verdict-buy", "verdict-hold", "verdict-avoid");
-
-  // Apply matching class if valid
   if (normalized) {
     verdictCard.classList.add("verdict-" + normalized.toLowerCase());
   }
 
-  // Format date as "6 Oct 2026"
   const now = new Date();
-  const day = now.getDate();
-  const month = now.toLocaleString(undefined, { month: 'short' });
-  const year = now.getFullYear();
-  dateEl.textContent = `${day} ${month} ${year}`;
+  dateEl.textContent = `${now.getDate()} ${now.toLocaleString(undefined, { month: 'short' })} ${now.getFullYear()}`;
+  document.getElementById("verdictReasoning").innerHTML = linkifyCitations(v.reasoning || "");
+  attachChipHandlers(document.getElementById("verdictReasoning"));
 
-  document.getElementById("verdictReasoning").textContent = v.reasoning;
-
-  // Build rationale body with bolded key figures and evidence chips
-  const rationaleBody = document.getElementById("rationaleBody");
-  let rationaleHTML = "";
-
-  if (v.reasoning) {
-    // Bold key figures (numbers with $, %, bps, etc.) and wrap evidence IDs in chips
-    rationaleHTML = v.reasoning
-      .replace(/\$[\d,.]+[BMK]?/g, m => `<strong>${m}</strong>`)
-      .replace(/\d+(?:\.\d+)?%/g, m => `<strong>${m}</strong>`)
-      .replace(/\d+(?:\.\d+)?\s*bps/gi, m => `<strong>${m}</strong>`)
-      .replace(/\(E(\d+)\)/g, (_, id) => `<span class="evidence-chip" data-eid="${id}">[E${id}]</span>`)
-      .replace(/\[E(\d+)\]/g, (_, id) => `<span class="evidence-chip" data-eid="${id}">[E${id}]</span>`);
+  // Bull & bear points
+  const pointsEl = document.getElementById("verdictPoints");
+  const bulls = Array.isArray(v.bull_points) ? v.bull_points : [];
+  const bears = Array.isArray(v.bear_points) ? v.bear_points : [];
+  if (bulls.length || bears.length) {
+    pointsEl.innerHTML = `
+      <div class="points-col bull-col">
+        <div class="points-col-head">Top Bull Points</div>
+        <ul>${bulls.map(p => `<li>${linkifyCitations(p)}</li>`).join("")}</ul>
+      </div>
+      <div class="points-col bear-col">
+        <div class="points-col-head">Top Bear Points</div>
+        <ul>${bears.map(p => `<li>${linkifyCitations(p)}</li>`).join("")}</ul>
+      </div>
+    `;
+    pointsEl.style.display = "grid";
+    attachChipHandlers(pointsEl);
   }
-  rationaleBody.innerHTML = rationaleHTML;
 
-  // Attach click handlers for evidence chips
-  rationaleBody.querySelectorAll(".evidence-chip").forEach(chip => {
-    chip.addEventListener("click", () => toggleEvidenceExpand(chip.dataset.eid));
-  });
+  // Key risks
+  const risksEl = document.getElementById("verdictRisks");
+  const risks = Array.isArray(v.key_risks) ? v.key_risks : [];
+  if (risks.length) {
+    risksEl.innerHTML = `
+      <div class="risks-label">Key Risks</div>
+      <ul class="risks-list">${risks.map(r => `<li>${linkifyCitations(r)}</li>`).join("")}</ul>
+    `;
+    risksEl.style.display = "block";
+    attachChipHandlers(risksEl);
+  }
 
-  // Build evidence summary card from evidence pack if available
-  const evidenceBody = document.getElementById("evidenceBody");
-  if (v.evidence && v.evidence.length) {
-    let evidenceHTML = "";
-    v.evidence.forEach((e, i) => {
-      evidenceHTML += `
-        <div style="margin-bottom: 12px;">
-          <div class="evidence-expand-header">[E${i + 1}] ${escapeHtml(e.source || 'Source')}</div>
-          <div class="evidence-expand open">${escapeHtml(e.text || e.content || '')}</div>
-        </div>
-      `;
-    });
-    evidenceBody.innerHTML = evidenceHTML;
-  } else if (v.evidence_ids && v.evidence_ids.length) {
-    // Fallback: just show evidence IDs referenced
-    let evidenceHTML = "<p style='color: var(--muted);'>Evidence cited in rationale above. Click chips to expand.</p>";
-    evidenceBody.innerHTML = evidenceHTML;
+  // Sub-scores
+  const ssEl = document.getElementById("verdictSubscores");
+  if (v.sub_scores) {
+    const dims = [
+      ["Fundamentals", v.sub_scores.fundamentals],
+      ["Growth",       v.sub_scores.growth],
+      ["Valuation",    v.sub_scores.valuation],
+      ["Sentiment",    v.sub_scores.sentiment],
+      ["Technicals",   v.sub_scores.technicals],
+    ];
+    ssEl.innerHTML = dims
+      .map(([label, val]) => {
+        const txt = val == null ? "N/A" : `${Number(val).toFixed(1)}/10`;
+        return `<span class="subscore-pill">${label}: ${txt}</span>`;
+      })
+      .join("");
+    ssEl.style.display = "flex";
+  }
+
+  // Rationale card
+  const rationaleBody = document.getElementById("rationaleBody");
+  rationaleBody.innerHTML = linkifyCitations(v.reasoning || "");
+  attachChipHandlers(rationaleBody);
+
+  // Append full verdict details to Judge agent report
+  if (agentOutputs["Judge"]) {
+    const parts = [v.reasoning || ""];
+    if (bulls.length) parts.push("Bull points:\n- " + bulls.join("\n- "));
+    if (bears.length) parts.push("Bear points:\n- " + bears.join("\n- "));
+    if (risks.length) parts.push("Key risks:\n- " + risks.join("\n- "));
+    agentOutputs["Judge"].fullOutput = parts.join("\n\n");
+    renderAgentReportsGrid();
   }
 
   show(verdictCard);
   show(rationaleCard);
-  show(evidenceCard);
   show(agentReportsSection);
   show(analyzeAnotherBtn);
   show(secondaryCards);
@@ -1451,28 +1539,35 @@ function renderVerdict(v) {
 
 function escapeHtml(text) {
   const div = document.createElement('div');
-  div.textContent = text;
+  div.textContent = text == null ? "" : String(text);
   return div.innerHTML;
 }
 
-function toggleEvidenceExpand(eid) {
-  // Find the corresponding evidence expand panel and toggle it
-  const chip = document.querySelector(`.evidence-chip[data-eid="${eid}"]`);
-  if (!chip) return;
-  const expand = chip.closest('.rationale-body').querySelector(`.evidence-expand[data-eid="${eid}"]`);
-  // For now, just show an inline expand below the clicked chip
-  let existing = chip.parentNode.querySelector(`.evidence-expand-inline[data-eid="${eid}"]`);
-  if (existing) {
-    existing.remove();
+function toggleEvidenceExpand(chip, eid) {
+  const key = "E" + eid;
+  const next = chip.nextElementSibling;
+  if (next && next.classList.contains("evidence-expand-inline") && next.dataset.eid === eid) {
+    next.remove();
     return;
   }
-  // In a real implementation, this would fetch/show the full evidence
+
+  const ev = evidenceById[key];
   const expandDiv = document.createElement('div');
   expandDiv.className = 'evidence-expand evidence-expand-inline open';
   expandDiv.dataset.eid = eid;
-  expandDiv.style.marginTop = '8px';
-  expandDiv.style.marginLeft = '2px';
-  expandDiv.innerHTML = `<div class="evidence-expand-header">[E${eid}] Evidence Detail</div><div style="color: var(--muted);">Click to fetch full evidence content...</div>`;
+  if (ev) {
+    const unit = ev.unit ? ` ${escapeHtml(String(ev.unit))}` : "";
+    const val = typeof ev.value_or_text === "string"
+      ? ev.value_or_text
+      : JSON.stringify(ev.value_or_text);
+    expandDiv.innerHTML = `
+      <div class="evidence-expand-header">[${escapeHtml(ev.id)}] ${escapeHtml(ev.type || "")} · ${escapeHtml(ev.source || "")} · ${escapeHtml(String(ev.date || ""))}</div>
+      <div style="color:var(--text); font-weight:600; margin-bottom:2px;">${escapeHtml(ev.description || "")}</div>
+      <div style="color:var(--muted);">${escapeHtml(val)}${unit}</div>
+    `;
+  } else {
+    expandDiv.innerHTML = `<div class="evidence-expand-header">[${escapeHtml(key)}]</div><div style="color: var(--muted);">Evidence item not loaded yet.</div>`;
+  }
   chip.insertAdjacentElement('afterend', expandDiv);
 }
 
@@ -1556,14 +1651,82 @@ const AGENT_CLASS = {
   Confidence:          "conf",
 };
 
-// ── Render trace entry → build agent outputs & render Agent Reports grid ──────────
+// ── Render trace entry → build live transcript & Agent Reports grid ──────────
+function _appendTranscriptRow(tagName, bodyHtml, failures = []) {
+  show(transcriptCard);
+  const cls = AGENT_CLASS[tagName] || "";
+  const row = document.createElement("div");
+  row.className = "trace-row";
+  const fcHtml = (failures && failures.length)
+    ? `<div class="fc-fail">${escapeHtml(failures.join(" | "))}</div>`
+    : "";
+  row.innerHTML = `
+    <div class="agent-tag ${cls}">${escapeHtml(tagName)}</div>
+    <div class="trace-body">
+      <div class="trace-summary">${bodyHtml}</div>
+      ${fcHtml}
+    </div>
+  `;
+  attachChipHandlers(row);
+  transcriptFeed.appendChild(row);
+  transcriptFeed.scrollTop = transcriptFeed.scrollHeight;
+}
+
+function renderDebateUpdate(data) {
+  if (!data || typeof data !== "object") return;
+  if (data.analyst_brief) {
+    const ab = data.analyst_brief;
+    const text = [
+      ab.positives?.length ? "Positives:\n+ " + ab.positives.join("\n+ ") : "",
+      ab.risks?.length ? "Risks:\n- " + ab.risks.join("\n- ") : "",
+      ab.notable_numbers?.length ? "Notable:\n# " + ab.notable_numbers.join("\n# ") : "",
+    ].filter(Boolean).join("\n\n");
+    if (agentOutputs["Analyst"]) agentOutputs["Analyst"].fullOutput = text;
+    if (text) _appendTranscriptRow("Analyst", linkifyCitations(text).replace(/\n/g, "<br>"));
+  }
+  if (data.technicals) {
+    if (agentOutputs["ChartReader"]) agentOutputs["ChartReader"].fullOutput = data.technicals;
+    _appendTranscriptRow("ChartReader", linkifyCitations(data.technicals));
+  }
+  if (data.bull_case && data.bull_case.claims) {
+    const bc = data.bull_case;
+    const lines = bc.claims.map(c => "▲ " + c);
+    if (bc.rebuttal) lines.push("Rebuttal: " + bc.rebuttal);
+    const full = lines.join("\n");
+    if (!agentOutputs["Optimist"]) agentOutputs["Optimist"] = { role: "Optimist", summary: "", fullOutput: full, timestamp: "", factCheckFailures: [] };
+    else agentOutputs["Optimist"].fullOutput = full;
+    const html = bc.rebuttal
+      ? `<strong>Rebuttal:</strong> ${linkifyCitations(bc.rebuttal)}`
+      : bc.claims.map(c => `▲ ${linkifyCitations(c)}`).join("<br>");
+    _appendTranscriptRow(bc.rebuttal ? "Optimist-Rebuttal" : "Optimist", html);
+  }
+  if (data.bear_case && data.bear_case.claims) {
+    const sc = data.bear_case;
+    const lines = sc.claims.map(c => "▼ " + c);
+    if (sc.rebuttal) lines.push("Rebuttal: " + sc.rebuttal);
+    const full = lines.join("\n");
+    if (!agentOutputs["Skeptic"]) agentOutputs["Skeptic"] = { role: "Skeptic", summary: "", fullOutput: full, timestamp: "", factCheckFailures: [] };
+    else agentOutputs["Skeptic"].fullOutput = full;
+    const html = sc.rebuttal
+      ? `<strong>Rebuttal:</strong> ${linkifyCitations(sc.rebuttal)}`
+      : sc.claims.map(c => `▼ ${linkifyCitations(c)}`).join("<br>");
+    _appendTranscriptRow(sc.rebuttal ? "Skeptic-Rebuttal" : "Skeptic", html);
+  }
+  renderAgentReportsGrid();
+}
+
 function renderTraceEntry(entry) {
   traceEventCount++;
 
-  // Store agent output for the reports grid
   const agentName = entry.agent;
   const timestamp = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  
+
+  _appendTranscriptRow(
+    agentName,
+    escapeHtml(entry.output_summary || ""),
+    entry.fact_check_failures || []
+  );
+
   if (!agentOutputs[agentName]) {
     agentOutputs[agentName] = {
       role: agentName,
@@ -1574,15 +1737,16 @@ function renderTraceEntry(entry) {
       retryNumber: entry.retry_number || null
     };
   } else {
-    // Append to existing output
-    agentOutputs[agentName].fullOutput += "\n\n" + (entry.output || entry.output_summary || "");
+    agentOutputs[agentName].summary = entry.output_summary || agentOutputs[agentName].summary;
+    if (!agentOutputs[agentName].fullOutput) {
+      agentOutputs[agentName].fullOutput = entry.output || entry.output_summary || "";
+    }
     agentOutputs[agentName].timestamp = timestamp;
     if (entry.fact_check_failures && entry.fact_check_failures.length > 0) {
       agentOutputs[agentName].factCheckFailures = [...(agentOutputs[agentName].factCheckFailures || []), ...entry.fact_check_failures];
     }
   }
 
-  // Render the Agent Reports grid
   renderAgentReportsGrid();
 }
 
@@ -1668,9 +1832,10 @@ function toggleAgentReport(btn, agentName, output) {
     contentPanel.innerHTML = `
       ${retryHtml}
       <div class="agent-role">${escapeHtml(output.role)}</div>
-      <div>${escapeHtml(output.fullOutput || output.summary || "No output available.")}</div>
+      <div style="white-space: pre-wrap;">${linkifyCitations(output.fullOutput || output.summary || "No output available.")}</div>
       ${factCheckHtml}
     `;
+    attachChipHandlers(contentPanel);
     
     // Insert after the button
     btn.insertAdjacentElement("afterend", contentPanel);
@@ -1702,11 +1867,13 @@ function renderErrors(errors) {
 
 // ── Start analysis ────────────────────────────────────────────────────────────
 async function startAnalysis() {
+  if (isSubmitting) return;
   const ticker = tickerInput.value.trim().toUpperCase();
   if (!ticker) { setStatus("Enter a ticker symbol.", "error"); return; }
 
   currentTicker = ticker;
   resetUI();
+  isSubmitting = true;
   analyzeBtn.disabled = true;
   tickerInput.disabled = true;
   tickerScreen.style.opacity = "0.6";
@@ -1726,13 +1893,19 @@ async function startAnalysis() {
     setStatus("Agents running for " + ticker + " — typically 30–90 s …", "running");
   } catch (e) {
     setStatus("Error: " + e.message, "error");
-    analyzeBtn.disabled = false;
+    enableTickerInput();
     return;
   }
 
   const evtSource = new EventSource(API_BASE + "/stream/" + runId);
   currentEvtSource = evtSource;
 
+  evtSource.addEventListener("evidence", e => {
+    try { renderEvidenceItems(JSON.parse(e.data)); } catch (_) {}
+  });
+  evtSource.addEventListener("debate_update", e => {
+    try { renderDebateUpdate(JSON.parse(e.data)); } catch (_) {}
+  });
   evtSource.addEventListener("trace_entry", e => {
     try { renderTraceEntry(JSON.parse(e.data)); } catch (_) {}
   });
@@ -1760,7 +1933,7 @@ async function startAnalysis() {
   evtSource.addEventListener("done", () => {
     streamDone = true;
     evtSource.close(); currentEvtSource = null;
-    analyzeBtn.disabled = false;
+    enableTickerInput();
     // Only overwrite status with "complete" if a run_failed wasn't already shown
     if (statusEl.className !== "error") {
       setStatus("Debate complete for " + ticker + ".", "done");
@@ -1773,12 +1946,11 @@ async function startAnalysis() {
     if (streamDone) return;                                     // backup guard
     if (evtSource.readyState === EventSource.CONNECTING) return; // auto-reconnect — ignore
     setStatus("Stream disconnected — check the server.", "error");
-    evtSource.close(); analyzeBtn.disabled = false;
+    evtSource.close();
+    enableTickerInput();
   };
 }
 
-analyzeBtn.addEventListener("click", startAnalysis);
-tickerInput.addEventListener("keydown", e => { if (e.key === "Enter") startAnalysis(); });
 tickerForm.addEventListener("submit", e => { e.preventDefault(); startAnalysis(); });
 
 // CTA & Secondary cards
@@ -1788,12 +1960,10 @@ analyzeAnotherBtn.addEventListener("click", () => {
   tickerInput.select();
 });
 document.getElementById("historyCard").addEventListener("click", () => {
-  // Navigate to saved traces / history view
   window.location.href = "/dashboard.html";
 });
-document.getElementById("apiKeysCard").addEventListener("click", () => {
-  // Navigate to API keys management (placeholder)
-  alert("API Keys management — implement as needed");
+document.getElementById("apiDocsCard").addEventListener("click", () => {
+  window.open(API_BASE + "/docs", "_blank", "noopener");
 });
 
 // ── Boot ──────────────────────────────────────────────────────────────────────

@@ -75,11 +75,11 @@ _api_key: str     = os.getenv("LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY", 
 
 FAST_MODEL: str = (
     os.getenv("LLM_MODEL_FAST")
-    or os.getenv("OPENROUTER_MODEL_FAST", "mistralai/mistral-7b-instruct:free")
+    or os.getenv("OPENROUTER_MODEL_FAST", "google/gemma-4-31b-it:free")
 )
 REASONING_MODEL: str = (
     os.getenv("LLM_MODEL_REASONING")
-    or os.getenv("OPENROUTER_MODEL_REASONING", "mistralai/mistral-7b-instruct:free")
+    or os.getenv("OPENROUTER_MODEL_REASONING", "google/gemma-4-31b-it:free")
 )
 FALLBACK_MODEL: str = os.getenv("FALLBACK_MODEL", "")
 

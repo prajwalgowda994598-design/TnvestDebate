@@ -20,6 +20,7 @@ from typing import Any
 
 from app.graph.state import AgentCall, Evidence, GraphState
 from app.llm import FAST_MODEL, fast_client
+from app.tools.edgar import fetch_filing_excerpts
 from app.tools.market_data import fetch_fundamentals, fetch_price_history
 from app.tools.news import fetch_headlines
 
@@ -215,9 +216,6 @@ def run_researcher(state: GraphState) -> dict:
             )
 
     # ── 3. News headlines ─────────────────────────────────────────────────────
-    company_name = str(fundamentals.get("Long Business Summary", "")) or None
-    # Use a short company name hint if available (first 40 chars of summary is too long)
-    # Fall back to ticker
     headlines, news_errors = fetch_headlines(
         ticker,
         company_name=None,  # ticker is precise enough for Google News RSS
@@ -236,10 +234,25 @@ def run_researcher(state: GraphState) -> dict:
             description=f"Headline: {h['title'][:60]}",
         )
 
+    # ── 4. SEC EDGAR filings (US tickers only; degrades gracefully for .NS/.BO)
+    excerpts, edgar_errors = fetch_filing_excerpts(ticker, form="10-K")
+    fetch_errors.extend(edgar_errors)
+
+    for ex in excerpts:
+        builder.add(
+            type="filing",
+            source="SEC EDGAR",
+            date_val=ex["date"],
+            value_or_text=ex["text"],
+            unit=None,
+            description=f"SEC {ex['form']} excerpt",
+        )
+
     # ── Trace entry ───────────────────────────────────────────────────────────
     n_price = sum(1 for e in builder.items if e.type == "price")
     n_fund = sum(1 for e in builder.items if e.type == "fundamental")
     n_news = sum(1 for e in builder.items if e.type == "news")
+    n_filing = sum(1 for e in builder.items if e.type == "filing")
 
     trace_entry = AgentCall(
         agent="Researcher",
@@ -247,7 +260,7 @@ def run_researcher(state: GraphState) -> dict:
         input_summary=f"ticker={ticker}",
         output_summary=(
             f"Evidence pack: {len(builder.items)} items "
-            f"(price={n_price}, fundamental={n_fund}, news={n_news}). "
+            f"(price={n_price}, fundamental={n_fund}, news={n_news}, filing={n_filing}). "
             f"fetch_errors={len(fetch_errors)}"
         ),
         retry_number=0,

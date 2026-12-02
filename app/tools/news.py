@@ -32,9 +32,27 @@ log = logging.getLogger(__name__)
 GOOGLE_NEWS_RSS = (
     "https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
 )
+GOOGLE_NEWS_RSS_US = (
+    "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
+)
 MAX_HEADLINES = 30  # fetch this many before dedup
 KEEP_HEADLINES = 15  # keep this many after dedup
 FUZZY_THRESHOLD = 85  # rapidfuzz ratio threshold for near-duplicate detection
+
+
+def _is_indian_ticker(ticker: str) -> bool:
+    upper = ticker.strip().upper()
+    return upper.endswith(".NS") or upper.endswith(".BO")
+
+
+def _clean_base_name(ticker: str, company_name: Optional[str] = None) -> str:
+    base = company_name or re.sub(r"\.(NS|BO)$", "", ticker.strip(), flags=re.IGNORECASE)
+    return re.sub(
+        r"\s+(Ltd\.?|Limited|Inc\.?|Corp\.?|Company)\.?$",
+        "",
+        base,
+        flags=re.IGNORECASE,
+    ).strip()
 
 
 def _build_india_query(ticker: str, company_name: Optional[str] = None) -> str:
@@ -42,10 +60,16 @@ def _build_india_query(ticker: str, company_name: Optional[str] = None) -> str:
     Build an India-focused search query for Google News RSS.
     Prefers company name + "NSE" or "share" for better Indian market coverage.
     """
-    base = company_name or ticker
-    # Remove common suffixes like "Ltd.", "Limited", "Inc." for cleaner query
-    base = re.sub(r"\s+(Ltd\.?|Limited|Inc\.?|Corp\.?|Company)\.?$", "", base, flags=re.IGNORECASE).strip()
-    return f"{base} NSE share"
+    return f"{_clean_base_name(ticker, company_name)} NSE share"
+
+
+def _build_rss_url(ticker: str, company_name: Optional[str] = None) -> str:
+    """Select regional Google News RSS endpoint and query for Indian vs US/global tickers."""
+    if _is_indian_ticker(ticker):
+        query = _build_india_query(ticker, company_name)
+        return GOOGLE_NEWS_RSS.format(query=query.replace(" ", "+"))
+    query = f"{_clean_base_name(ticker, company_name)} stock"
+    return GOOGLE_NEWS_RSS_US.format(query=query.replace(" ", "+"))
 
 
 # ── Normalisation helpers ──────────────────────────────────────────────────────
@@ -187,8 +211,7 @@ def fetch_headlines(
     """
     t0 = time.perf_counter()
     errors: list[str] = []
-    query = _build_india_query(ticker, company_name)
-    url = GOOGLE_NEWS_RSS.format(query=query.replace(" ", "+"))
+    url = _build_rss_url(ticker, company_name)
 
     try:
         feed = feedparser.parse(url)

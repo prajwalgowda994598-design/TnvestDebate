@@ -64,6 +64,7 @@ class TestEdgarFilings:
                     "form": ["10-K", "10-Q"],
                     "accessionNumber": ["0000320193-24-000001", "0000320193-24-000002"],
                     "primaryDocument": ["aapl-20231230.htm", "aapl-20240330.htm"],
+                    "filingDate": ["2024-11-01", "2024-05-03"],
                 }
             }
         }
@@ -80,11 +81,13 @@ class TestEdgarFilings:
         with patch("app.tools.edgar.requests.get", side_effect=responses):
             excerpts, errors = fetch_filing_excerpts("AAPL")
 
-        # Should have extracted excerpts, no errors
+        # Should have extracted excerpts, no errors, and parsed filingDate
+        from datetime import date
         assert len(excerpts) > 0
         assert errors == []
         assert all("text" in ex for ex in excerpts)
         assert all(len(ex["text"]) > 50 for ex in excerpts)
+        assert excerpts[0]["date"] == date(2024, 11, 1)
 
     def test_no_form_found_records_error(self):
         """If the submissions JSON has no 10-K, error is recorded."""

@@ -75,6 +75,10 @@ _FRONTEND_DIR = Path(__file__).parent.parent / "frontend"
 # Set REQUIRE_AUTH=false in .env only for local dev / smoke testing without a token.
 _REQUIRE_AUTH: bool = os.getenv("REQUIRE_AUTH", "true").lower() != "false"
 
+# Max seconds /analyze will wait for the pre-run ticker validation.
+# Bounded so a hung exchange data source cannot stall the API event loop.
+_VALIDATE_TIMEOUT_SEC: float = float(os.getenv("TICKER_VALIDATE_TIMEOUT_SEC", "20"))
+
 # CORS: allow a specific origin in production, everything locally.
 _frontend_origin = os.getenv("FRONTEND_ORIGIN", "").strip()
 _CORS_ORIGINS: list[str] = [_frontend_origin] if _frontend_origin else ["*"]
@@ -159,6 +163,32 @@ def _enqueue(loop: asyncio.AbstractEventLoop, run_id: str, event: str, data) -> 
 
 # ── Background runner ──────────────────────────────────────────────────────────
 
+def _serialize_evidence(items: list) -> list[dict]:
+    """Convert Evidence Pydantic models or dicts into JSON-safe dicts."""
+    out: list[dict] = []
+    for ev in items or []:
+        if hasattr(ev, "model_dump"):
+            out.append(ev.model_dump(mode="json"))
+        elif isinstance(ev, dict):
+            d = dict(ev)
+            if hasattr(d.get("date"), "isoformat"):
+                d["date"] = d["date"].isoformat()
+            out.append(d)
+    return out
+
+
+def _serialize_debate_update(update: dict) -> dict:
+    """Extract human-readable debate/analysis payloads from a node state update."""
+    payload: dict = {}
+    for key in ("analyst_brief", "bull_case", "bear_case"):
+        val = update.get(key)
+        if val is not None:
+            payload[key] = val.model_dump(mode="json") if hasattr(val, "model_dump") else val
+    if update.get("technicals") is not None:
+        payload["technicals"] = update["technicals"]
+    return payload
+
+
 def _run_debate(
     run_id: str,
     ticker: str,
@@ -167,19 +197,69 @@ def _run_debate(
 ) -> None:
     """
     Execute the full debate graph in a worker thread.
-    Pushes SSE events as each node completes by replaying the trace.
-    Persists the completed run to SQLite so /traces can return it later.
+    Streams live SSE events as each LangGraph node finishes (with invoke fallback
+    when mocked in tests), then persists the completed run to SQLite.
     """
     import time
     run_start = time.perf_counter()
     initial = GraphState(ticker=ticker, run_id=run_id)
 
     try:
-        result_dict = debate_graph.invoke(initial)
-        final = GraphState(**result_dict) if isinstance(result_dict, dict) else result_dict
+        state_dict = initial.model_dump()
+        emitted_trace = 0
+        emitted_evidence_ids: set[str] = set()
+        used_stream = False
 
-        # Persist to SQLite before pushing SSE events so that a reload after
-        # the stream closes still finds the trace.
+        if hasattr(debate_graph, "stream"):
+            for chunk in debate_graph.stream(initial, stream_mode="updates"):
+                if not isinstance(chunk, dict):
+                    continue
+                used_stream = True
+                for _node_name, update in chunk.items():
+                    if not isinstance(update, dict):
+                        continue
+                    state_dict.update(update)
+
+                    # Stream any newly collected evidence items immediately
+                    if "evidence_pack" in update and update["evidence_pack"]:
+                        serialized_ev = _serialize_evidence(update["evidence_pack"])
+                        new_ev = [
+                            e for e in serialized_ev
+                            if e.get("id") and e["id"] not in emitted_evidence_ids
+                        ]
+                        if new_ev:
+                            emitted_evidence_ids.update(e["id"] for e in new_ev)
+                            _enqueue(loop, run_id, "evidence", new_ev)
+
+                    # Stream structured debate/analyst payloads as nodes produce them
+                    debate_payload = _serialize_debate_update(update)
+                    if debate_payload:
+                        _enqueue(loop, run_id, "debate_update", debate_payload)
+
+                    # Stream only new trace entries appended by this node
+                    trace_list = update.get("trace") or []
+                    if len(trace_list) > emitted_trace:
+                        for entry in trace_list[emitted_trace:]:
+                            entry_data = (
+                                entry.model_dump(mode="json")
+                                if hasattr(entry, "model_dump")
+                                else entry
+                            )
+                            _enqueue(loop, run_id, "trace_entry", entry_data)
+                        emitted_trace = len(trace_list)
+
+        if not used_stream:
+            result_dict = debate_graph.invoke(initial)
+            final = (
+                GraphState(**result_dict)
+                if isinstance(result_dict, dict)
+                else result_dict
+            )
+        else:
+            final = GraphState(**state_dict)
+
+        # Persist to SQLite before pushing terminal SSE events so that a reload
+        # after the stream closes still finds the trace.
         verdict_label = final.verdict.verdict if final.verdict else None
         save_trace(
             run_id=run_id,
@@ -193,9 +273,20 @@ def _run_debate(
         with _run_lock:
             _runs[run_id] = final
 
-        # Stream trace entries in order (post-run replay)
-        for entry in final.trace:
-            _enqueue(loop, run_id, "trace_entry", entry.model_dump())
+        # If invoke() fallback ran (e.g. mocked graph in tests), replay events now
+        if not used_stream:
+            if final.evidence_pack:
+                _enqueue(loop, run_id, "evidence", _serialize_evidence(final.evidence_pack))
+            debate_payload = _serialize_debate_update({
+                "analyst_brief": final.analyst_brief,
+                "technicals": final.technicals,
+                "bull_case": final.bull_case,
+                "bear_case": final.bear_case,
+            })
+            if debate_payload:
+                _enqueue(loop, run_id, "debate_update", debate_payload)
+            for entry in final.trace:
+                _enqueue(loop, run_id, "trace_entry", entry.model_dump())
 
         if final.run_failed:
             # Honesty: do NOT emit verdict or confidence when the run failed.
@@ -268,12 +359,34 @@ async def analyze(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    # Early validation: fetch a small price history to confirm the ticker exists on NSE/BSE
-    val_rows, val_err = validate_ticker(ticker)
+    # Fail fast: verify the ticker exists on NSE/BSE *before* starting any
+    # agents.  This is a small 30-day price-history check (seconds); a hung
+    # data source is bounded by _VALIDATE_TIMEOUT_SEC so the request never
+    # waits, and a bad symbol is rejected here — the debate never starts.
+    try:
+        val_rows, val_err = await asyncio.wait_for(
+            asyncio.to_thread(validate_ticker, ticker),
+            timeout=_VALIDATE_TIMEOUT_SEC,
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"Could not validate ticker '{ticker}' within "
+                f"{_VALIDATE_TIMEOUT_SEC}s — the exchange data source is too "
+                "slow right now. Try again shortly."
+            ),
+        )
     if val_err:
         raise HTTPException(status_code=400, detail=val_err)
     if not val_rows:
-        raise HTTPException(status_code=400, detail=f"Ticker not found on NSE/BSE - check the symbol: {ticker}")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Ticker not found or renamed on NSE/BSE: '{ticker}'. "
+                "The debate was not started."
+            ),
+        )
 
     # Extract user_id so the run can be saved against the owner.
     user_id: Optional[int] = user["id"] if user else None
