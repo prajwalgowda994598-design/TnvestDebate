@@ -146,6 +146,33 @@ def run_researcher(state: GraphState) -> dict:
     # Determine currency for numeric fundamentals
     currency: str = str(fundamentals.get("Currency", "USD"))
 
+    # For Indian tickers (INR currency), convert raw rupee amounts → lakh-crore
+    # so the LLM can cite "₹9.05 lakh cr" and the fact-check gate matches.
+    #   1 crore = 1e7 rupees  |  1 lakh crore = 1e12 rupees
+    # We store the HUMAN-READABLE number and the unit string, so the gate
+    # compares "9.05" against 9.05 (not against 9,045,218,951,168).
+    is_inr = currency in ("INR", "inr")
+
+    def _rupees_to_human(raw: float) -> tuple[float, str]:
+        """
+        Convert raw INR amount to the most readable lakh/crore scale.
+        Returns (rounded_value, unit_string).
+        Always uses crore (1e7) as minimum denomination to avoid very
+        small numbers that the LLM rounds arbitrarily.
+        """
+        abs_val = abs(raw)
+        if abs_val >= 1e12:          # ≥ 1 lakh crore — express as "lakh cr"
+            converted = round(raw / 1e12, 2)
+            return converted, "lakh cr"
+        if abs_val >= 1e9:           # ≥ 100 crore — express as "crore"
+            converted = round(raw / 1e7, 2)
+            return converted, "cr"
+        if abs_val >= 1e7:           # ≥ 1 crore
+            converted = round(raw / 1e7, 4)
+            return converted, "cr"
+        # Smaller amounts — keep raw with currency label
+        return round(raw, 2), currency
+
     # Labels yfinance returns as 0-1 decimals; multiply by 100 → store as %
     # Note: "Dividend Yield" is intentionally excluded — yfinance returns it
     # inconsistently (sometimes fraction, sometimes already %). Store raw and
@@ -168,7 +195,7 @@ def run_researcher(state: GraphState) -> dict:
         "Beta",
         "Dividend Yield",  # stored as raw decimal fraction (e.g. 0.0049 = 0.49%)
     }
-    # Labels that are large monetary values
+    # Labels that are large monetary values (may need INR normalisation)
     money_labels = {
         "Market Cap",
         "Revenue (TTM)",
@@ -197,12 +224,18 @@ def run_researcher(state: GraphState) -> dict:
                 description=label,
             )
         elif label in money_labels:
+            raw_val = float(value)
+            if is_inr:
+                # Normalize to lakh-crore so LLM citations match stored value
+                stored_val, stored_unit = _rupees_to_human(raw_val)
+            else:
+                stored_val, stored_unit = raw_val, currency
             builder.add(
                 type="fundamental",
                 source="yfinance",
                 date_val=date.today(),
-                value_or_text=float(value),
-                unit=currency,
+                value_or_text=stored_val,
+                unit=stored_unit,
                 description=label,
             )
         else:

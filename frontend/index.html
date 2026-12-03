@@ -1,1998 +1,410 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>InvestDebate — AI Investment Research</title>
-<style>
-/* ═══════════════════════════════════════════════ RESET & TOKENS */
-*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-:root {
-  --bg:           #1a1a1a;
-  --surface:      #232323;
-  --surface2:     #2c2c2c;
-  --card:         #232323;
-  --card-border:  #4ade80;
-  --border:       rgba(255,255,255,.10);
-  --border2:      rgba(255,255,255,.18);
-  --text:         #f5f5f5;
-  --muted:        #a3a3a3;
-  --muted2:       #737373;
-  --accent:       #4ade80;
-  --accent-d:     #22c55e;
-  --accent-bg:    rgba(74,222,128,.12);
-  --accent-text:  #1a1a1a;
-  --green:        #22c55e;
-  --amber:        #fbbf24;
-  --red:          #ef4444;
-  --red-bg:       rgba(239,68,68,.12);
-  --purple:       #c084fc;
-  --radius:       18px;
-  --radius-sm:    10px;
-  --shadow:       0 8px 32px rgba(0,0,0,.5);
-}
-
-html { scroll-behavior: smooth; }
-
-body {
-  font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
-  font-size: 14px;
-  line-height: 1.65;
-  background: var(--bg);
-  color: var(--text);
-  min-height: 100vh;
-}
-
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-}
-
-/* ═══════════════════════════════════════════════ SCROLLBAR */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--card-border); border-radius: 3px; }
-
-/* ═══════════════════════════════════════════════ AUTH SCREEN */
-/* ═══════════════════════════════════════════════ LANDING SECTION */
-.landing {
-  width: 100%;
-  max-width: 400px;
-  text-align: center;
-  margin-bottom: 40px;
-  position: relative;
-  z-index: 1;
-}
-.landing-product {
-  font-size: 26px;
-  font-weight: 900;
-  letter-spacing: -.6px;
-  color: var(--text);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.landing-product-icon {
-  width: 36px; height: 36px;
-  background: var(--accent);
-  border-radius: 9px;
-  display: flex; align-items: center; justify-content: center;
-  flex-shrink: 0;
-}
-.landing-product-icon svg { width: 20px; height: 20px; fill: #fff; }
-.landing-promise {
-  font-size: 14px;
-  color: var(--muted);
-  margin-bottom: 28px;
-  line-height: 1.5;
-}
-.landing-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  text-align: left;
-}
-.landing-step {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-}
-.step-num {
-  width: 22px; height: 22px;
-  background: var(--accent-bg);
-  border: 1px solid var(--accent);
-  border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 11px; font-weight: 800; color: var(--accent);
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-.step-text strong { color: var(--text); font-weight: 700; font-size: 13px; display: block; }
-.step-text span   { color: var(--muted); font-size: 12px; }
-
-.auth-wrap {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  padding: 40px 16px;
-  background: var(--bg);
-  position: relative;
-}
-/* subtle grid background */
-.auth-wrap::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(var(--border) 1px, transparent 1px),
-    linear-gradient(90deg, var(--border) 1px, transparent 1px);
-  background-size: 48px 48px;
-  opacity: .35;
-  pointer-events: none;
-}
-
-.auth-box {
-  position: relative;
-  background: var(--surface);
-  border: 1px solid var(--border2);
-  border-radius: 16px;
-  padding: 40px 36px 32px;
-  width: 100%;
-  max-width: 400px;
-  box-shadow: var(--shadow);
-}
-
-.auth-logo {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 6px;
-}
-.auth-logo-icon {
-  width: 36px; height: 36px;
-  background: var(--accent);
-  border-radius: 9px;
-  display: flex; align-items: center; justify-content: center;
-}
-.auth-logo-icon svg { width: 20px; height: 20px; fill: #fff; }
-.auth-logo h1 { font-size: 20px; font-weight: 800; letter-spacing: -.5px; }
-
-.auth-box .subtitle {
-  font-size: 13px;
-  color: var(--muted);
-  margin-bottom: 28px;
-}
-
-.auth-tabs {
-  display: flex;
-  background: var(--surface2);
-  border-radius: var(--radius-sm);
-  padding: 3px;
-  gap: 3px;
-  margin-bottom: 24px;
-}
-.auth-tab {
-  flex: 1;
-  padding: 7px 12px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  cursor: pointer;
-  border: none;
-  background: none;
-  border-radius: 4px;
-  transition: background .15s, color .15s;
-}
-.auth-tab.active {
-  background: var(--accent);
-  color: #fff;
-}
-
-.auth-form { display: flex; flex-direction: column; gap: 14px; }
-.auth-form label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: .5px;
-  display: block;
-  margin-bottom: 5px;
-}
-.auth-form input {
-  width: 100%;
-  padding: 10px 13px;
-  border: 1px solid var(--border2);
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  color: var(--text);
-  background: var(--surface2);
-  outline: none;
-  transition: border-color .15s;
-}
-.auth-form input:focus { border-color: var(--accent); }
-.auth-form input::placeholder { color: var(--muted2); }
-
-.auth-btn {
-  width: 100%;
-  padding: 11px;
-  background: var(--accent);
-  color: #fff;
-  border: none;
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  margin-top: 4px;
-  transition: background .15s, opacity .15s;
-  letter-spacing: .2px;
-}
-.auth-btn:hover   { background: var(--accent-d); }
-.auth-btn:disabled { opacity: .55; cursor: not-allowed; }
-
-.auth-msg {
-  font-size: 12.5px;
-  min-height: 18px;
-  margin-top: 2px;
-  text-align: center;
-}
-.auth-msg.error { color: var(--red); }
-.auth-msg.ok    { color: var(--green); }
-
-.auth-disclaimer {
-  font-size: 11px;
-  color: var(--muted2);
-  text-align: center;
-  margin-top: 20px;
-  border-top: 1px solid var(--border);
-  padding-top: 16px;
-}
-
-/* Google divider */
-.google-divider {
-  display: flex; align-items: center; gap: 10px;
-  margin: 20px 0 14px;
-  font-size: 12px; color: var(--muted2);
-}
-.google-divider::before,
-.google-divider::after {
-  content: ""; flex: 1; height: 1px; background: var(--border);
-}
-.google-btn {
-  width: 100%;
-  display: flex; align-items: center; justify-content: center; gap: 10px;
-  padding: 10px 16px;
-  background: var(--surface2);
-  border: 1px solid var(--border2);
-  border-radius: var(--radius-sm);
-  font-size: 13px; font-weight: 600; color: var(--text);
-  cursor: pointer;
-  transition: border-color .15s, background .15s;
-}
-.google-btn:hover    { border-color: var(--accent); background: var(--surface); }
-.google-btn:disabled { opacity: .5; cursor: not-allowed; }
-.google-btn svg { flex-shrink: 0; }
-
-/* ═══════════════════════════════════════════════ APP SHELL */
-#app { display: none; min-height: 100vh; }
-
-/* ── Header */
-.header {
-  position: sticky; top: 0; z-index: 100;
-  background: var(--bg);
-  border-bottom: 1px solid var(--card-border);
-  padding: 0 24px;
-  height: 56px;
-  display: flex; align-items: center; justify-content: space-between;
-}
-.header-brand {
-  display: flex; align-items: center; gap: 10px;
-  font-size: 18px; font-weight: 800; letter-spacing: -.4px;
-}
-.header-brand-icon {
-  width: 32px; height: 32px;
-  background: var(--accent);
-  border-radius: 8px;
-  display: flex; align-items: center; justify-content: center;
-}
-.header-brand-icon svg { width: 18px; height: 18px; fill: var(--accent-text); }
-.header-actions { display: flex; align-items: center; gap: 12px; }
-.header-user {
-  font-size: 13px;
-  color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.header-btn {
-  padding: 8px 18px;
-  background: var(--accent);
-  color: var(--accent-text);
-  border: none;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: opacity .15s, transform .1s;
-}
-.header-btn:hover { opacity: .9; }
-.header-btn:active { transform: scale(.98); }
-.header-btn:disabled { opacity: .5; cursor: not-allowed; }
-
-/* ── Page layout */
-.page {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 48px 24px 80px;
-}
-
-/* ── Ticker Input Screen (replaces hero) */
-.ticker-screen {
-  text-align: center;
-  padding: 24px 0 32px;
-}
-.ticker-icon {
-  width: 80px; height: 80px;
-  border: 2px solid var(--card-border);
-  border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  margin: 0 auto 24px;
-  background: transparent;
-}
-.ticker-icon svg { width: 40px; height: 40px; stroke: var(--card-border); fill: none; }
-.ticker-screen h1 {
-  font-size: clamp(28px, 5vw, 40px);
-  font-weight: 800;
-  letter-spacing: -.8px;
-  line-height: 1.15;
-  margin-bottom: 16px;
-  color: var(--text);
-}
-.ticker-screen > .disclaimer {
-  font-size: 13px;
-  color: var(--muted);
-  margin-top: 20px;
-}
-
-.ticker-form {
-  max-width: 560px;
-  margin: 0 auto;
-  position: relative;
-}
-.ticker-form input {
-  width: 100%;
-  padding: 18px 64px 18px 24px;
-  border: 2px solid var(--card-border);
-  border-radius: var(--radius);
-  font-size: 18px;
-  font-weight: 600;
-  background: var(--card);
-  color: var(--text);
-  outline: none;
-  transition: border-color .15s, box-shadow .15s;
-  letter-spacing: .3px;
-  text-transform: uppercase;
-}
-.ticker-form input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px rgba(74,222,128,.15);
-}
-.ticker-form input::placeholder { color: var(--muted2); }
-.ticker-form button {
-  position: absolute;
-  right: 6px; top: 50%;
-  transform: translateY(-50%);
-  width: 48px; height: 48px;
-  background: var(--accent);
-  color: var(--accent-text);
-  border: none;
-  border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer;
-  transition: opacity .15s, transform .1s;
-}
-.ticker-form button:hover { opacity: .9; }
-.ticker-form button:active { transform: translateY(-50%) scale(.95); }
-.ticker-form button:disabled { opacity: .5; cursor: not-allowed; }
-.ticker-form button svg { width: 22px; height: 22px; }
-
-/* ── Disclaimer line (small, muted) */
-.disclaimer {
-  font-size: 13px;
-  color: var(--muted);
-  margin-top: 20px;
-  line-height: 1.5;
-}
-
-/* ── Status row */
-#statusWrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  margin-bottom: 24px;
-}
-#status {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
-}
-#status.running { color: var(--accent); }
-#status.done    { color: var(--green); }
-#status.error   { color: var(--red); }
-
-/* running pulse dot */
-.pulse {
-  display: none;
-  width: 8px; height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex-shrink: 0;
-}
-.pulse.active {
-  display: block;
-  animation: pulse 1.4s ease-in-out infinite;
-}
-@keyframes pulse {
-  0%,100% { opacity: 1; transform: scale(1); }
-  50%      { opacity: .4; transform: scale(.75); }
-}
-
-/* ── Cards */
-.card {
-  background: var(--card);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius);
-  padding: 24px;
-  margin-bottom: 16px;
-}
-
-/* ── Verdict card */
-#verdictCard {
-  background: var(--card);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius);
-  padding: 24px;
-  margin-bottom: 16px;
-  display: none;
-}
-#verdictCard .verdict-header {
-  margin-bottom: 16px;
-}
-#verdictCard .verdict-label {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1.2px;
-  color: var(--muted);
-  margin-bottom: 8px;
-}
-#verdictCard .verdict-main {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-#verdictCard .verdict-word {
-  font-size: clamp(32px, 5vw, 48px);
-  font-weight: 800;
-  letter-spacing: -1px;
-  line-height: 1.1;
-}
-#verdictCard.verdict-buy   .verdict-word { color: var(--green); }
-#verdictCard.verdict-hold  .verdict-word { color: var(--amber); }
-#verdictCard.verdict-avoid .verdict-word { color: var(--red); }
-#verdictCard .verdict-date {
-  font-size: 12px;
-  color: var(--muted2);
-  font-weight: 400;
-}
-
-/* ── Rationale / Debate Cards (left accent bar) */
-.rationale-card {
-  position: relative;
-  padding-left: 52px;
-}
-.rationale-card::before {
-  content: "";
-  position: absolute;
-  left: 0; top: 0; bottom: 0;
-  width: 4px;
-  background: var(--accent);
-  border-radius: 4px 0 0 4px;
-}
-.rationale-title {
-  font-size: 13px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .8px;
-  color: var(--muted);
-  margin-bottom: 12px;
-}
-.rationale-body {
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--text);
-}
-.rationale-body strong {
-  color: var(--accent);
-  font-weight: 700;
-}
-
-/* Evidence chips */
-.evidence-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  margin: 0 2px;
-  font-size: 11px;
-  font-weight: 600;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--accent);
-  background: rgba(74,222,128,.1);
-  border: 1px solid rgba(74,222,128,.3);
-  border-radius: 4px;
-  cursor: pointer;
-  transition: background .15s, border-color .15s, color .15s;
-  white-space: nowrap;
-}
-.evidence-chip:hover {
-  background: rgba(74,222,128,.2);
-  border-color: var(--accent);
-}
-.evidence-chip:active {
-  transform: scale(.98);
-}
-
-/* Evidence expand panel */
-.evidence-expand {
-  display: none;
-  margin: 12px 0 0 0;
-  padding: 14px 16px;
-  background: rgba(74,222,128,.05);
-  border: 1px solid rgba(74,222,128,.2);
-  border-radius: 8px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--muted);
-}
-.evidence-expand.open { display: block; }
-.evidence-expand-header {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .5px;
-  color: var(--accent);
-  margin-bottom: 8px;
-}
-.evidence-expand-inline {
-  margin-top: 8px;
-  margin-left: 2px;
-  padding: 10px 12px;
-  background: rgba(74,222,128,.08);
-  border: 1px solid rgba(74,222,128,.25);
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-
-/* ── CTA Button */
-.cta-button {
-  width: 100%;
-  padding: 16px 24px;
-  margin-top: 24px;
-  background: var(--accent);
-  color: var(--accent-text);
-  border: none;
-  border-radius: var(--radius);
-  font-size: 16px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: opacity .15s, transform .1s;
-}
-.cta-button:hover { opacity: .9; }
-.cta-button:active { transform: scale(.99); }
-
-/* ── Secondary Cards (History, API Keys) */
-.secondary-cards {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  margin-top: 24px;
-}
-@media (max-width: 600px) {
-  .secondary-cards { grid-template-columns: 1fr; }
-}
-.secondary-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 16px;
-  background: var(--card);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius);
-  cursor: pointer;
-  transition: border-color .15s, background .15s;
-}
-.secondary-card:hover {
-  border-color: var(--accent);
-  background: rgba(74,222,128,.05);
-}
-.secondary-card:active { transform: scale(.99); }
-.secondary-card-icon {
-  width: 40px; height: 40px;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(74,222,128,.1);
-  border-radius: 10px;
-  color: var(--accent);
-  flex-shrink: 0;
-}
-.secondary-card-icon svg { width: 20px; height: 20px; }
-.secondary-card-content { flex: 1; }
-.secondary-card-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 2px;
-}
-.secondary-card-desc {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-/* ── Agent Reports Section */
-.agent-reports-section {
-  margin-top: 24px;
-}
-.agent-reports-label {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1.5px;
-  color: var(--muted);
-  margin-bottom: 16px;
-}
-.agent-reports-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-}
-@media (max-width: 600px) {
-  .agent-reports-grid { grid-template-columns: 1fr; }
-}
-.agent-report-btn {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 16px;
-  background: var(--card);
-  border: 1px solid var(--card-border);
-  border-radius: 12px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-  cursor: pointer;
-  transition: border-color .15s, background .15s, transform .1s;
-}
-.agent-report-btn:hover {
-  border-color: var(--accent);
-  background: rgba(74,222,128,.05);
-}
-.agent-report-btn:active { transform: scale(.99); }
-.agent-report-btn .agent-name { text-align: left; }
-.agent-report-btn .agent-chevron {
-  width: 20px; height: 20px;
-  display: flex; align-items: center; justify-content: center;
-  color: var(--muted);
-  transition: transform .2s;
-  flex-shrink: 0;
-}
-.agent-report-btn.open .agent-chevron { transform: rotate(180deg); }
-.agent-report-content {
-  display: none;
-  margin-top: 12px;
-  padding: 14px 16px;
-  background: rgba(74,222,128,.05);
-  border: 1px solid rgba(74,222,128,.2);
-  border-radius: 8px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--muted);
-}
-.agent-report-content.open { display: block; }
-.agent-report-content .agent-role {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  color: var(--accent);
-  margin-bottom: 8px;
-}
-
-.two-col {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin-bottom: 18px;
-}
-@media (max-width: 600px) { .two-col { grid-template-columns: 1fr; } }
-
-.points-col-head {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .5px;
-  margin-bottom: 10px;
-  display: flex; align-items: center; gap: 6px;
-}
-.bull-col .points-col-head { color: var(--green); }
-.bear-col .points-col-head { color: var(--red); }
-
-.points-col ul { list-style: none; }
-.points-col li {
-  font-size: 13px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--border);
-  color: var(--muted);
-  line-height: 1.5;
-}
-.points-col li:last-child { border-bottom: none; }
-.bull-col li::before { content: "↑ "; color: var(--green); font-weight: 700; }
-.bear-col li::before { content: "↓ "; color: var(--red);   font-weight: 700; }
-
-.risks-section { margin-top: 6px; }
-.risks-label {
-  font-size: 11px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: .5px; color: var(--amber); margin-bottom: 10px;
-}
-.risks-list { list-style: none; }
-.risks-list li {
-  font-size: 13px;
-  padding: 5px 0;
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
-}
-.risks-list li:last-child { border-bottom: none; }
-.risks-list li::before { content: "⚠ "; color: var(--amber); }
-
-/* sub-score pills */
-.subscores {
-  display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px;
-  padding-top: 16px; border-top: 1px solid var(--border);
-}
-.subscore-pill {
-  font-size: 12px; font-weight: 600;
-  padding: 4px 12px;
-  border-radius: 20px;
-  background: var(--surface2);
-  border: 1px solid var(--border2);
-  color: var(--muted);
-}
-
-/* ── Confidence card */
-.conf-hero {
-  display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px;
-}
-.conf-score {
-  font-size: 48px; font-weight: 900;
-  color: var(--accent); line-height: 1;
-  letter-spacing: -2px;
-}
-.conf-denom { font-size: 18px; color: var(--muted2); font-weight: 600; }
-.conf-note  { font-size: 12px; color: var(--muted2); margin-bottom: 20px; }
-.conf-rows  { display: grid; gap: 10px; }
-.conf-row   {
-  display: grid;
-  grid-template-columns: 150px 1fr 40px;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-}
-.conf-row label { color: var(--muted); font-weight: 500; }
-.bar-track {
-  background: var(--surface2);
-  border-radius: 4px; height: 6px; overflow: hidden;
-}
-.bar-fill  { height: 100%; border-radius: 4px; background: var(--accent); transition: width .6s ease; }
-.conf-val  { text-align: right; color: var(--muted); font-weight: 600; font-size: 12px; }
-.conf-explain {
-  font-size: 12.5px; color: var(--muted);
-  margin-top: 14px; padding-top: 14px;
-  border-top: 1px solid var(--border);
-  font-style: italic;
-}
-
-/* ── Transcript / live feed */
-.transcript { max-height: 480px; overflow-y: auto; }
-.trace-row {
-  display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: 12px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--border);
-  font-size: 12.5px;
-  align-items: start;
-}
-.trace-row:last-child { border-bottom: none; }
-.agent-tag {
-  font-weight: 700;
-  color: var(--accent);
-  font-size: 12px;
-  letter-spacing: .2px;
-  padding-top: 1px;
-}
-.agent-tag.fact  { color: var(--amber); }
-.agent-tag.retry { color: var(--red); }
-.agent-tag.conf  { color: var(--purple); }
-.agent-tag.researcher { color: #34d399; }
-.agent-tag.analyst    { color: #60a5fa; }
-.agent-tag.optimist   { color: var(--green); }
-.agent-tag.skeptic    { color: var(--red); }
-.agent-tag.judge      { color: var(--purple); }
-
-.trace-body { display: flex; flex-direction: column; gap: 3px; }
-.trace-summary { color: var(--muted); line-height: 1.5; }
-.fc-fail {
-  color: var(--red);
-  font-size: 11.5px;
-  background: var(--red-bg);
-  border-radius: 3px;
-  padding: 2px 7px;
-  margin-top: 2px;
-  display: inline-block;
-}
-
-/* ── Run-failed card */
-.run-failed-card { border-color: rgba(248,113,113,.4) !important; }
-.run-failed-head {
-  display: flex; align-items: center; gap: 10px;
-  margin-bottom: 14px;
-}
-.run-failed-icon { font-size: 20px; }
-.run-failed-title { font-size: 14px; font-weight: 700; color: var(--red); }
-.run-failed-subtitle {
-  font-size: 12.5px; color: var(--muted); margin-bottom: 14px;
-}
-.run-failed-list { list-style: none; }
-.run-failed-list li {
-  font-size: 12.5px; color: var(--muted);
-  padding: 5px 0; border-bottom: 1px solid var(--border);
-}
-.run-failed-list li:last-child { border-bottom: none; }
-.run-failed-list li::before { content: "✗ "; color: var(--red); font-weight: 700; }
-
-/* ── Errors card */
-.error-list { list-style: none; }
-.error-list li {
-  font-size: 13px; padding: 5px 0;
-  color: var(--muted); border-bottom: 1px solid var(--border);
-}
-.error-list li:last-child { border-bottom: none; }
-.error-list li::before { content: "⚠ "; color: var(--amber); }
-
-/* ── Footer */
-footer {
-  text-align: center;
-  font-size: 11.5px;
-  color: var(--muted2);
-  border-top: 1px solid var(--border);
-  padding-top: 20px;
-  margin-top: 48px;
-}
-footer a { color: var(--muted); text-decoration: none; }
-
-/* ═══════════════════════════════════════════════ RESPONSIVE */
-@media (max-width: 640px) {
-  .topnav { padding: 0 14px; }
-  .page   { padding: 24px 14px 60px; }
-  .hero   { padding: 32px 0 28px; }
-  .card   { padding: 16px; }
-  .conf-row { grid-template-columns: 120px 1fr 36px; }
-  .trace-row { grid-template-columns: 110px 1fr; }
-}
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>InvestDebate — AI Investment Analysis</title>
+    <link rel="stylesheet" href="main.css">
+    <link rel="stylesheet" href="animations.css">
+    <link rel="stylesheet" href="responsive.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 </head>
 <body>
 
-<!-- ═══════════════════════════════════════════════════════════ AUTH SCREEN -->
-<div id="authScreen" class="auth-wrap">
-
-  <!-- Landing section — visible above the auth card -->
-  <div class="landing">
-    <div class="landing-product">
-      <div class="landing-product-icon">
-        <svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm13 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
-      </div>
-      InvestDebate
-    </div>
-    <p class="landing-promise">Multi-agent AI debates every stock claim so you don't have to — then gives you a transparent Buy / Hold / Avoid verdict, complete with cited evidence.</p>
-    <div class="landing-steps">
-      <div class="landing-step">
-        <div class="step-num">1</div>
-        <div class="step-text">
-          <strong>Researchers gather evidence</strong>
-          <span>Price history, fundamentals, SEC filings, and live news headlines are assembled into a verified Evidence Pack.</span>
+<!-- ══════════════════════════════════════════════════
+     LOGIN OVERLAY
+════════════════════════════════════════════════════ -->
+<div class="login-overlay" id="loginOverlay">
+    <div class="login-box">
+        <div class="login-logo">
+            <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+                <rect x="4" y="22" width="7" height="10" fill="#10B981" rx="1"/>
+                <rect x="14" y="14" width="7" height="18" fill="#10B981" rx="1"/>
+                <rect x="24" y="4"  width="7" height="28" fill="#10B981" rx="1"/>
+            </svg>
+            <span class="login-logo-text">InvestDebate</span>
         </div>
-      </div>
-      <div class="landing-step">
-        <div class="step-num">2</div>
-        <div class="step-text">
-          <strong>Optimist vs Skeptic debate</strong>
-          <span>Two AI agents argue bull and bear cases, cite evidence IDs, and rebut each other — a Fact-Check Gate rejects uncited claims.</span>
+        <p class="login-subtitle">Multi-agent AI investment research · <strong style="color:var(--accent-cyan)">Not financial advice</strong></p>
+
+        <div class="auth-tabs">
+            <button class="auth-tab active" id="tabSignIn">Sign In</button>
+            <button class="auth-tab"        id="tabSignUp">Sign Up</button>
         </div>
-      </div>
-      <div class="landing-step">
-        <div class="step-num">3</div>
-        <div class="step-text">
-          <strong>Judge delivers a verdict</strong>
-          <span>An independent Judge agent weighs the debate and scores BUY / HOLD / AVOID with a transparent confidence breakdown.</span>
-        </div>
-      </div>
+
+        <!-- Sign In -->
+        <form class="auth-form" id="loginForm">
+            <div class="form-group">
+                <label>Email</label>
+                <input id="loginEmail" type="email" placeholder="you@example.com" required autocomplete="email"/>
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input id="loginPassword" type="password" placeholder="••••••••" required autocomplete="current-password"/>
+            </div>
+            <button type="submit" class="btn-auth">Sign In</button>
+            <div id="loginMsg" class="login-msg"></div>
+        </form>
+
+        <!-- Sign Up -->
+        <form class="auth-form" id="signupForm" style="display:none">
+            <div class="form-group">
+                <label>Full Name</label>
+                <input id="signupName" type="text" placeholder="Your Name" required/>
+            </div>
+            <div class="form-group">
+                <label>Email</label>
+                <input id="signupEmail" type="email" placeholder="you@example.com" required autocomplete="email"/>
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input id="signupPassword" type="password" placeholder="Min 8 characters" required minlength="8" autocomplete="new-password"/>
+            </div>
+            <div class="form-group">
+                <label>Confirm Password</label>
+                <input id="signupConfirm" type="password" placeholder="Repeat password" required autocomplete="new-password"/>
+            </div>
+            <button type="submit" class="btn-auth">Create Account</button>
+            <div id="signupMsg" class="login-msg"></div>
+        </form>
+
+        <div class="auth-divider">or</div>
+        <button class="btn-google" id="googleSignInBtn">Continue with Google</button>
+
+        <p class="auth-note">Educational software — not financial advice. <a href="evals/results.md" target="_blank">Backtest results →</a></p>
     </div>
-  </div>
-
-  <div class="auth-box">
-
-    <div class="auth-logo">
-      <div class="auth-logo-icon">
-        <svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm13 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
-      </div>
-      <h1>InvestDebate</h1>
-    </div>
-    <p class="subtitle">AI-powered multi-agent investment research</p>
-
-    <div class="auth-tabs">
-      <button class="auth-tab active" id="tabSignIn">Sign In</button>
-      <button class="auth-tab"        id="tabSignUp">Sign Up</button>
-    </div>
-
-    <!-- Sign-in form -->
-    <form id="signInForm" class="auth-form">
-      <div>
-        <label for="siEmail">Email</label>
-        <input id="siEmail" type="email" placeholder="you@example.com" autocomplete="email" required />
-      </div>
-      <div>
-        <label for="siPassword">Password</label>
-        <input id="siPassword" type="password" placeholder="••••••••" autocomplete="current-password" required />
-      </div>
-      <button type="submit" class="auth-btn">Sign In</button>
-      <div id="siMsg" class="auth-msg"></div>
-    </form>
-
-    <!-- Sign-up form -->
-    <form id="signUpForm" class="auth-form" style="display:none">
-      <div>
-        <label for="suName">Full name</label>
-        <input id="suName" type="text" placeholder="Your Name" autocomplete="name" required />
-      </div>
-      <div>
-        <label for="suEmail">Email</label>
-        <input id="suEmail" type="email" placeholder="you@example.com" autocomplete="email" required />
-      </div>
-      <div>
-        <label for="suPassword">Password</label>
-        <input id="suPassword" type="password" placeholder="At least 8 characters" autocomplete="new-password" required minlength="8" />
-      </div>
-      <div>
-        <label for="suConfirm">Confirm password</label>
-        <input id="suConfirm" type="password" placeholder="Repeat password" autocomplete="new-password" required />
-      </div>
-      <button type="submit" class="auth-btn">Create Account</button>
-      <div id="suMsg" class="auth-msg"></div>
-    </form>
-
-    <!-- Google SSO -->
-    <div class="google-divider">or continue with</div>
-    <button class="google-btn" id="googleBtn" type="button">
-      <svg width="18" height="18" viewBox="0 0 48 48">
-        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-      </svg>
-      Continue with Google
-    </button>
-    <div id="googleMsg" class="auth-msg"></div>
-
-    <p class="auth-disclaimer">Educational software only — not financial advice.</p>
-  </div>
 </div>
 
-<!-- ═══════════════════════════════════════════════════════════ MAIN APP -->
-<div id="app">
-
-  <!-- Header -->
-  <header class="header">
-    <div class="header-brand">
-      <div class="header-brand-icon">
-        <svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm13 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
-      </div>
-      InvestDebate
-    </div>
-    <div class="header-actions">
-      <span class="header-user font-mono" id="userChip"></span>
-      <button class="header-btn" id="signOutBtn">Sign out</button>
-    </div>
-  </header>
-
-  <div class="page">
-
-    <!-- Ticker Input Screen -->
-    <div class="ticker-screen" id="tickerScreen">
-      <div class="ticker-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm13 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
-      </div>
-      <h1>What ticker would you like to analyze?</h1>
-
-      <form class="ticker-form" id="tickerForm">
-        <input id="tickerInput" type="text"
-               placeholder="AAPL, MSFT, RELIANCE.NS …"
-               maxlength="20" autocomplete="off" autocorrect="off" spellcheck="false" />
-        <button id="analyzeBtn" type="submit" aria-label="Analyze">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-        </button>
-      </form>
-
-      <p class="disclaimer">Educational tool. Not investment advice.</p>
-    </div>
-
-    <!-- Status row -->
-    <div id="statusWrap">
-      <div class="pulse" id="pulse"></div>
-      <div id="status"></div>
-    </div>
-
-    <!-- Live Debate Transcript -->
-    <div id="transcriptCard" class="card" style="display:none">
-      <div class="rationale-title">Live Debate Transcript</div>
-      <div id="transcriptFeed" class="transcript"></div>
-    </div>
-
-    <!-- Verdict -->
-    <div id="verdictCard" style="display:none">
-      <div class="verdict-header">
-        <div class="verdict-label">Final Recommendation</div>
-        <div class="verdict-main">
-          <div id="verdictWord"></div>
-          <div id="verdictDate"></div>
+<!-- ══════════════════════════════════════════════════
+     HEADER
+════════════════════════════════════════════════════ -->
+<header class="header">
+    <div class="header-container">
+        <!-- Logo -->
+        <div class="logo">
+            <svg width="28" height="28" viewBox="0 0 36 36" fill="none">
+                <rect x="4" y="22" width="7" height="10" fill="#10B981" rx="1"/>
+                <rect x="14" y="14" width="7" height="18" fill="#10B981" rx="1"/>
+                <rect x="24" y="4"  width="7" height="28" fill="#10B981" rx="1"/>
+            </svg>
+            <span class="logo-text">InvestDebate</span>
         </div>
-      </div>
-      <div id="verdictReasoning" class="reasoning"></div>
-      <div id="verdictPoints" class="two-col" style="display:none; margin-top: 18px;"></div>
-      <div id="verdictRisks" class="risks-section" style="display:none;"></div>
-      <div id="verdictSubscores" class="subscores" style="display:none;"></div>
-    </div>
 
-    <!-- Decision & Rationale Card -->
-    <div id="rationaleCard" class="card rationale-card" style="display:none">
-      <div class="rationale-title">Decision and Rationale</div>
-      <div id="rationaleBody" class="rationale-body"></div>
-    </div>
-
-    <!-- Evidence Summary Card -->
-    <div id="evidenceCard" class="card rationale-card" style="display:none">
-      <div class="rationale-title">Evidence Pack</div>
-      <div id="evidenceBody" class="rationale-body"></div>
-    </div>
-
-    <!-- Agent Reports Section -->
-    <div id="agentReportsSection" class="card agent-reports-section" style="display:none">
-      <div class="agent-reports-label">AGENT REPORTS</div>
-      <div class="agent-reports-grid" id="agentReportsGrid"></div>
-    </div>
-
-    <!-- CTA Button -->
-    <button id="analyzeAnotherBtn" class="cta-button" style="display:none">Analyze Another Stock</button>
-
-    <!-- Secondary Cards: History & API Docs -->
-    <div class="secondary-cards" style="display:none" id="secondaryCards">
-      <button type="button" class="secondary-card" id="historyCard">
-        <span class="secondary-card-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-        </span>
-        <div class="secondary-card-content">
-          <div class="secondary-card-title">View Analysis History</div>
-          <div class="secondary-card-desc">Previous debates & saved traces</div>
+        <!-- Center: active ticker + status -->
+        <div class="header-center">
+            <div class="ticker-display">
+                <span class="ticker-symbol" id="tickerDisplay">—</span>
+                <span class="market-status live-badge" id="statusDot">READY</span>
+            </div>
         </div>
-      </button>
-      <button type="button" class="secondary-card" id="apiDocsCard">
-        <span class="secondary-card-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="4" width="4" height="16" rx="1"></rect><path d="M22 20H2v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8"></path></svg>
-        </span>
-        <div class="secondary-card-content">
-          <div class="secondary-card-title">API Documentation</div>
-          <div class="secondary-card-desc">Interactive FastAPI Swagger endpoints</div>
+
+        <!-- Right: nav search + user -->
+        <div class="header-right">
+            <form class="nav-search-form" id="navSearchForm">
+                <input id="navTickerInput" type="text"
+                       placeholder="AAPL, RELIANCE.NS…"
+                       maxlength="20" autocomplete="off" spellcheck="false"
+                       aria-label="Stock ticker"/>
+                <button type="submit" class="btn-nav-search" aria-label="Analyze">
+                    <svg width="14" height="14" viewBox="0 0 20 20" fill="none">
+                        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2.2"/>
+                        <path d="M13 13L19 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </form>
+            <span class="user-name" id="userName"></span>
+            <button class="btn-signout" id="signoutBtn">Sign out</button>
         </div>
-      </button>
     </div>
+</header>
 
-    <!-- Run-failed card (shown instead of verdict + confidence on agent failure) -->
-    <div id="runFailedCard" class="card run-failed-card" style="display:none">
-      <div class="run-failed-head">
-        <span class="run-failed-icon">✗</span>
-        <span class="run-failed-title">Analysis Failed</span>
-      </div>
-      <p class="run-failed-subtitle">
-        All agent LLM calls failed — no verdict was produced.
-        Check your API key and model name in <code>.env</code>, then try again.
-      </p>
-      <ul id="runFailedList" class="run-failed-list"></ul>
+<!-- ══════════════════════════════════════════════════
+     MAIN
+════════════════════════════════════════════════════ -->
+<main class="main-container">
+
+    <!-- ── HERO SECTION ──────────────────────────── -->
+    <section class="hero-section" id="heroSection">
+        <div class="hero-content">
+            <div class="hero-icon">
+                <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+                    <rect x="8"  y="40" width="12" height="16" fill="#10B981" rx="2" opacity="0.7"/>
+                    <rect x="26" y="24" width="12" height="32" fill="#10B981" rx="2" opacity="0.85"/>
+                    <rect x="44" y="8"  width="12" height="48" fill="#10B981" rx="2"/>
+                </svg>
+            </div>
+            <h1 class="hero-title">What ticker would you like to analyze?</h1>
+
+            <form class="search-container" id="heroSearchForm">
+                <input type="text" class="search-input" id="tickerInput"
+                       placeholder="Enter ticker (e.g., AAPL, RELIANCE.NS, TATASTEEL.NS)"
+                       maxlength="20" autocomplete="off" spellcheck="false"/>
+                <button type="submit" class="btn-search" id="analyzeBtn" aria-label="Analyze">
+                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2"/>
+                        <path d="M12 12L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                </button>
+                <div class="autocomplete-list" id="autocompleteList"></div>
+            </form>
+
+            <p class="disclaimer">⚠ Educational tool. Not investment advice.</p>
+            <p class="status-text" id="statusText">Enter a ticker to begin analysis</p>
+
+            <div class="hero-samples">
+                <span>Try:</span>
+                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='AAPL'">AAPL</button>
+                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='TSLA'">TSLA</button>
+                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='MSFT'">MSFT</button>
+                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='RELIANCE.NS'">RELIANCE.NS</button>
+                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='TCS.NS'">TCS.NS</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ── DASHBOARD SECTION ─────────────────────── -->
+    <section class="dashboard" id="dashboardSection" style="display:none">
+        <div class="dashboard-grid">
+
+            <!-- ── LEFT: Verdict + Confidence ──── -->
+            <aside class="sidebar-left">
+                <div class="verdict-card">
+                    <div class="verdict-header">
+                        <h2>Investment Verdict</h2>
+                        <span class="confidence-badge" id="confidenceBadge">ANALYZING…</span>
+                    </div>
+
+                    <div class="verdict-display" id="verdictDisplay">
+                        <div class="verdict-text" id="verdictText">ANALYZING</div>
+                        <div class="verdict-description" id="verdictDescription">Processing data…</div>
+                    </div>
+
+                    <!-- Sub-score pills -->
+                    <div class="sub-scores-pills" id="subScoresPills" style="display:none"></div>
+
+                    <!-- Confidence Ring -->
+                    <div class="confidence-section" id="confidenceSection" style="display:none">
+                        <div class="confidence-circle">
+                            <svg class="confidence-ring" viewBox="0 0 200 200">
+                                <defs>
+                                    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+                                        <stop offset="0%"   stop-color="#10B981"/>
+                                        <stop offset="100%" stop-color="#00D9FF"/>
+                                    </linearGradient>
+                                </defs>
+                                <circle cx="100" cy="100" r="90" class="ring-bg"/>
+                                <circle cx="100" cy="100" r="90" class="ring-progress" id="confidenceRing"
+                                        stroke-dasharray="565" stroke-dashoffset="565"/>
+                            </svg>
+                            <div class="confidence-value">
+                                <span class="confidence-percent" id="confidencePercent">0%</span>
+                                <span class="confidence-label">Confidence</span>
+                            </div>
+                        </div>
+
+                        <!-- Breakdown bars -->
+                        <div class="confidence-breakdown">
+                            <div class="breakdown-item">
+                                <label>Evidence</label>
+                                <div class="breakdown-bar"><div class="breakdown-fill" id="fundamentalsBar" style="width:0%"></div></div>
+                                <span class="breakdown-value" id="fundamentalsValue">0%</span>
+                            </div>
+                            <div class="breakdown-item">
+                                <label>Recency</label>
+                                <div class="breakdown-bar"><div class="breakdown-fill" id="growthBar" style="width:0%"></div></div>
+                                <span class="breakdown-value" id="growthValue">0%</span>
+                            </div>
+                            <div class="breakdown-item">
+                                <label>Fact-Check</label>
+                                <div class="breakdown-bar"><div class="breakdown-fill" id="valuationBar" style="width:0%"></div></div>
+                                <span class="breakdown-value" id="valuationValue">0%</span>
+                            </div>
+                            <div class="breakdown-item">
+                                <label>Arg. Gap</label>
+                                <div class="breakdown-bar"><div class="breakdown-fill" id="sentimentBar" style="width:0%"></div></div>
+                                <span class="breakdown-value" id="sentimentValue">0%</span>
+                            </div>
+                            <div class="breakdown-item">
+                                <label>Signal</label>
+                                <div class="breakdown-bar"><div class="breakdown-fill" id="technicalBar" style="width:0%"></div></div>
+                                <span class="breakdown-value" id="technicalValue">0%</span>
+                            </div>
+                        </div>
+                        <p class="conf-explain" id="confidenceExplain"></p>
+                    </div>
+
+                    <!-- Price metrics -->
+                    <div class="price-info">
+                        <div class="price-item">
+                            <span class="price-label">Current Price</span>
+                            <span class="price-value" id="currentPrice">—</span>
+                        </div>
+                        <div class="price-item">
+                            <span class="price-label">52W High</span>
+                            <span class="price-value" id="priceHigh">—</span>
+                        </div>
+                        <div class="price-item">
+                            <span class="price-label">52W Low</span>
+                            <span class="price-value" id="priceLow">—</span>
+                        </div>
+                        <div class="price-item">
+                            <span class="price-label">1M Change</span>
+                            <span class="price-value" id="change1M">—</span>
+                        </div>
+                    </div>
+
+                    <!-- Action buttons -->
+                    <div class="verdict-actions">
+                        <button class="btn-action btn-primary"   id="exportBtn">↓ Export Report</button>
+                        <button class="btn-action btn-secondary" id="shareBtn">⤴ Share</button>
+                    </div>
+                </div>
+
+                <!-- Partial / Failed banners -->
+                <div class="partial-banner" id="partialBanner" style="display:none"></div>
+
+                <div class="failed-section" id="failedSection" style="display:none">
+                    <div class="failed-title">✗ Analysis Failed</div>
+                    <p class="failed-desc">All LLM calls failed — check API key in <code>.env</code></p>
+                    <ul id="failedList" class="failed-list"></ul>
+                </div>
+
+                <div class="warnings-section" id="warningsSection" style="display:none">
+                    <div class="section-title" style="color:var(--accent-yellow)">⚠ Fetch Warnings</div>
+                    <ul id="warningsList" class="warnings-list"></ul>
+                </div>
+            </aside>
+
+            <!-- ── CENTER: Timeline + Transcript ── -->
+            <main class="main-content">
+
+                <!-- Agent timeline -->
+                <section class="timeline-section">
+                    <h2 class="section-title">Agent Execution Pipeline</h2>
+                    <div class="agent-timeline" id="agentTimeline"></div>
+                </section>
+
+                <!-- Debate points (bull / bear / risks) -->
+                <section class="debate-section" id="debateSection" style="display:none">
+                    <h2 class="section-title">Debate Summary</h2>
+                    <div id="debatePoints"></div>
+                </section>
+
+                <!-- Agent output cards -->
+                <section class="agent-cards-section" id="agentCardsSection" style="display:none">
+                    <h2 class="section-title">
+                        Agent Outputs
+                        <span class="done-badge" id="agentsDoneCount">0 done</span>
+                    </h2>
+                    <div class="agent-cards-grid" id="agentCardsGrid"></div>
+                </section>
+
+                <!-- Live transcript -->
+                <section class="transcript-section" id="transcriptSection" style="display:none">
+                    <h2 class="section-title">Live Transcript</h2>
+                    <div class="transcript-container" id="transcriptContainer"></div>
+                </section>
+
+            </main>
+
+            <!-- ── RIGHT: Price chart + Evidence ── -->
+            <aside class="sidebar-right">
+
+                <!-- Price sparkline -->
+                <section class="chart-section">
+                    <h2 class="section-title">Price Chart (90d)</h2>
+                    <div class="chart-container" id="priceChart"></div>
+                </section>
+
+                <!-- Technical indicators -->
+                <section class="indicators-section">
+                    <h2 class="section-title">Technical Indicators</h2>
+                    <div id="indicatorsPanel">
+                        <p style="color:var(--text-muted);font-size:13px;padding:8px 0">Waiting for ChartReader…</p>
+                    </div>
+                </section>
+
+                <!-- Evidence viewer -->
+                <section class="evidence-section">
+                    <h2 class="section-title">
+                        Evidence Pack
+                        <span class="done-badge" id="evidenceCount">0 items</span>
+                    </h2>
+                    <div class="evidence-tabs">
+                        <button class="tab-btn active" data-tab="all">All</button>
+                        <button class="tab-btn" data-tab="price">Price</button>
+                        <button class="tab-btn" data-tab="fundamental">Fundamentals</button>
+                        <button class="tab-btn" data-tab="news">News</button>
+                        <button class="tab-btn" data-tab="filing">Filings</button>
+                    </div>
+                    <div class="evidence-search">
+                        <input type="text" id="evidenceSearch" placeholder="Search by ID, type, description…"/>
+                    </div>
+                    <div class="evidence-list" id="evidenceList"></div>
+                </section>
+
+            </aside>
+        </div><!-- .dashboard-grid -->
+    </section><!-- #dashboardSection -->
+
+</main>
+
+<!-- ══════════════════════════════════════════════════
+     LOADING OVERLAY
+════════════════════════════════════════════════════ -->
+<div class="loading-overlay" id="loadingOverlay" style="display:none">
+    <div class="loading-content">
+        <div class="loading-spinner"></div>
+        <p class="loading-text">Analyzing <span id="loadingTicker">—</span>…</p>
+        <p class="loading-subtext" id="loadingAgent">Initializing agents</p>
+        <div class="loading-progress">
+            <div class="progress-bar" id="progressBar"></div>
+        </div>
+        <button class="btn-secondary" id="dismissLoadingBtn">Dismiss overlay</button>
     </div>
+</div>
 
-    <!-- Partial debate banner (shown when some agents failed but verdict exists) -->
-    <div id="partialDebateCard" class="card" style="display:none; border-color: rgba(251,191,36,.4);">
-      <div class="card-head">
-        <span class="card-title">⚠ Partial Debate</span>
-        <span class="card-tag" style="background:rgba(251,191,36,.12);color:var(--amber)">Degraded</span>
-      </div>
-      <p id="partialDebateMsg" style="color: var(--amber); font-weight: 500;"></p>
-      <p style="font-size: 12.5px; color: var(--muted); margin-top: 6px;">
-        Some agents failed to produce output. The verdict and confidence score
-        reflect only the agents that succeeded. Confidence has been reduced.
-      </p>
+<!-- ══════════════════════════════════════════════════
+     ERROR MODAL
+════════════════════════════════════════════════════ -->
+<div class="modal" id="errorModal" style="display:none">
+    <div class="modal-content error-modal">
+        <div class="modal-header">
+            <h2>Analysis Error</h2>
+            <button class="btn-close" id="closeErrorBtn">✕</button>
+        </div>
+        <div class="modal-body">
+            <p id="errorMessage"></p>
+        </div>
+        <div class="modal-footer">
+            <button class="btn-primary"   id="retryBtn">Retry</button>
+            <button class="btn-secondary" id="closeErrorModalBtn">Close</button>
+        </div>
     </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════
+     DISCLAIMER BAR
+════════════════════════════════════════════════════ -->
+<footer class="disclaimer-bar">
+    <span>⚠ Educational software — NOT financial advice</span>
+    <span class="disc-sep">·</span>
+    <a href="/docs" target="_blank" rel="noopener">API Docs</a>
+    <span class="disc-sep">·</span>
+    <a href="evals/results.md" target="_blank" rel="noopener">Backtest Results (~50% accuracy)</a>
+    <span class="disc-sep">·</span>
+    <span>Cmd+K to search</span>
+</footer>
+
+<!-- ══════════════════════════════════════════════════
+     SCRIPTS (defer — load after DOM)
+════════════════════════════════════════════════════ -->
+<script src="js/utils.js"      defer></script>
+<script src="js/chart.js"      defer></script>
+<script src="js/timeline.js"   defer></script>
+<script src="js/transcript.js" defer></script>
+<script src="js/verdict.js"    defer></script>
+<script src="js/evidence.js"   defer></script>
+<script src="js/app.js"        defer></script>
 
-    <!-- Confidence -->
-    <div id="confCard" class="card" style="display:none">
-      <div class="card-head">
-        <span class="card-title">Confidence Breakdown</span>
-        <span class="card-tag">Heuristic</span>
-      </div>
-      <div class="conf-hero">
-        <span id="confScore" class="conf-score"></span>
-        <span class="conf-denom">/ 100</span>
-      </div>
-      <div class="conf-note">⚠ This is a heuristic formula, not a calibrated probability.</div>
-      <div class="conf-rows" id="confRows"></div>
-      <div id="confExplain" class="conf-explain"></div>
-    </div>
-
-    <!-- Fetch errors -->
-    <div id="errorsCard" class="card" style="display:none">
-      <div class="card-head">
-        <span class="card-title">Fetch Warnings</span>
-        <span class="card-tag" style="background:rgba(251,191,36,.12);color:var(--amber)">Degraded</span>
-      </div>
-      <ul id="errorsList" class="error-list"></ul>
-    </div>
-
-  </div><!-- .page -->
-
-  <footer>
-    InvestDebate v0.1 &nbsp;·&nbsp; Educational software only — not financial advice &nbsp;·&nbsp;
-    <a href="http://localhost:8000/docs" target="_blank" rel="noopener">API Docs</a>
-  </footer>
-
-</div><!-- #app -->
-
-<script>
-// ── Config ────────────────────────────────────────────────────────────────────
-const API_BASE = (window.location.protocol === "file:")
-  ? "http://localhost:8000"
-  : window.location.origin;
-const JWT_KEY  = "investdebate_jwt";
-const NAME_KEY = "investdebate_name";
-
-// ══════════════════════════════════════════════════════════════ AUTH LOGIC ════
-
-function getJwt()         { return localStorage.getItem(JWT_KEY); }
-function saveJwt(t, name) { localStorage.setItem(JWT_KEY, t); localStorage.setItem(NAME_KEY, name); }
-function clearJwt()       { localStorage.removeItem(JWT_KEY); localStorage.removeItem(NAME_KEY); }
-function getSavedName()   { return localStorage.getItem(NAME_KEY) || ""; }
-
-async function apiPost(path, body, token) {
-  const headers = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = "Bearer " + token;
-  const resp = await fetch(API_BASE + path, {
-    method: "POST", headers, body: JSON.stringify(body),
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(data.detail || resp.statusText);
-  return data;
-}
-
-async function bootApp() {
-  const token = getJwt();
-  if (!token) { showAuthScreen(); return; }
-  try {
-    const resp = await fetch(API_BASE + "/auth/me", {
-      headers: { "Authorization": "Bearer " + token },
-    });
-    if (!resp.ok) { clearJwt(); showAuthScreen(); return; }
-    const user = await resp.json();
-    showApp(user.name || user.email);
-  } catch (_) {
-    const name = getSavedName();
-    if (name) showApp(name); else showAuthScreen();
-  }
-}
-
-function showAuthScreen() {
-  document.getElementById("authScreen").style.display = "flex";
-  document.getElementById("app").style.display = "none";
-}
-function showApp(displayName) {
-  document.getElementById("authScreen").style.display = "none";
-  document.getElementById("app").style.display = "block";
-  document.getElementById("userChip").textContent = displayName;
-}
-
-// ── Tab switching ─────────────────────────────────────────────────────────────
-document.getElementById("tabSignIn").addEventListener("click", () => {
-  document.getElementById("tabSignIn").classList.add("active");
-  document.getElementById("tabSignUp").classList.remove("active");
-  document.getElementById("signInForm").style.display = "flex";
-  document.getElementById("signUpForm").style.display = "none";
-  document.getElementById("siMsg").textContent = "";
-});
-document.getElementById("tabSignUp").addEventListener("click", () => {
-  document.getElementById("tabSignUp").classList.add("active");
-  document.getElementById("tabSignIn").classList.remove("active");
-  document.getElementById("signUpForm").style.display = "flex";
-  document.getElementById("signInForm").style.display = "none";
-  document.getElementById("suMsg").textContent = "";
-});
-
-// ── Sign Up ───────────────────────────────────────────────────────────────────
-document.getElementById("signUpForm").addEventListener("submit", async e => {
-  e.preventDefault();
-  const name     = document.getElementById("suName").value.trim();
-  const email    = document.getElementById("suEmail").value.trim().toLowerCase();
-  const password = document.getElementById("suPassword").value;
-  const confirm  = document.getElementById("suConfirm").value;
-  const msg      = document.getElementById("suMsg");
-  const btn      = e.target.querySelector("button[type=submit]");
-
-  if (password !== confirm) {
-    msg.textContent = "Passwords do not match."; msg.className = "auth-msg error"; return;
-  }
-  btn.disabled = true; msg.textContent = "Creating account…"; msg.className = "auth-msg";
-  try {
-    const data = await apiPost("/auth/register", { email, name, password });
-    saveJwt(data.access_token, data.name || name);
-    msg.textContent = "Account created!"; msg.className = "auth-msg ok";
-    setTimeout(() => showApp(data.name || name), 500);
-  } catch (err) {
-    msg.textContent = err.message; msg.className = "auth-msg error";
-  } finally { btn.disabled = false; }
-});
-
-// ── Sign In ───────────────────────────────────────────────────────────────────
-document.getElementById("signInForm").addEventListener("submit", async e => {
-  e.preventDefault();
-  const email    = document.getElementById("siEmail").value.trim().toLowerCase();
-  const password = document.getElementById("siPassword").value;
-  const msg      = document.getElementById("siMsg");
-  const btn      = e.target.querySelector("button[type=submit]");
-
-  btn.disabled = true; msg.textContent = "Signing in…"; msg.className = "auth-msg";
-  try {
-    const data = await apiPost("/auth/login", { email, password });
-    saveJwt(data.access_token, data.name || email);
-    showApp(data.name || email);
-  } catch (err) {
-    msg.textContent = err.message; msg.className = "auth-msg error";
-  } finally { btn.disabled = false; }
-});
-
-// ── Sign Out ──────────────────────────────────────────────────────────────────
-document.getElementById("signOutBtn").addEventListener("click", () => {
-  clearJwt();
-  if (currentEvtSource) { currentEvtSource.close(); currentEvtSource = null; }
-  resetUI();
-  showAuthScreen();
-});
-
-// ── Google SSO ────────────────────────────────────────────────────────────────
-async function initGoogleSSO() {
-  let clientId = "";
-  try {
-    const resp = await fetch(API_BASE + "/auth/config");
-    if (resp.ok) clientId = (await resp.json()).google_client_id || "";
-  } catch (_) {}
-
-  const googleBtn = document.getElementById("googleBtn");
-  const googleMsg = document.getElementById("googleMsg");
-
-  if (!clientId) {
-    googleBtn.addEventListener("click", () => {
-      googleMsg.textContent = "Google SSO not configured — set GOOGLE_CLIENT_ID in .env";
-      googleMsg.className   = "auth-msg error";
-    });
-    return;
-  }
-
-  const script = document.createElement("script");
-  script.src = "https://accounts.google.com/gsi/client";
-  script.async = true; script.defer = true;
-  script.onload = () => {
-    window.google.accounts.id.initialize({ client_id: clientId, callback: handleGoogleCredential });
-    window.google.accounts.id.renderButton(googleBtn, {
-      type: "standard", shape: "rectangular", theme: "outline",
-      text: "continue_with", size: "large", width: 328,
-    });
-  };
-  document.head.appendChild(script);
-}
-
-async function handleGoogleCredential(response) {
-  const googleMsg = document.getElementById("googleMsg");
-  googleMsg.textContent = "Verifying…"; googleMsg.className = "auth-msg";
-  try {
-    const data = await apiPost("/auth/google", { id_token: response.credential });
-    saveJwt(data.access_token, data.name || data.email);
-    showApp(data.name || data.email);
-  } catch (err) {
-    googleMsg.textContent = err.message; googleMsg.className = "auth-msg error";
-  }
-}
-
-// ══════════════════════════════════════════════════════════════ DEBATE UI ═════
-
-const tickerInput         = document.getElementById("tickerInput");
-const tickerForm          = document.getElementById("tickerForm");
-const tickerScreen        = document.getElementById("tickerScreen");
-const analyzeBtn          = document.getElementById("analyzeBtn");
-const analyzeAnotherBtn   = document.getElementById("analyzeAnotherBtn");
-const secondaryCards      = document.getElementById("secondaryCards");
-const statusEl            = document.getElementById("status");
-const pulseEl             = document.getElementById("pulse");
-const transcriptCard      = document.getElementById("transcriptCard");
-const transcriptFeed      = document.getElementById("transcriptFeed");
-const verdictCard         = document.getElementById("verdictCard");
-const rationaleCard       = document.getElementById("rationaleCard");
-const evidenceCard        = document.getElementById("evidenceCard");
-const agentReportsSection = document.getElementById("agentReportsSection");
-const agentReportsGrid    = document.getElementById("agentReportsGrid");
-const confCard            = document.getElementById("confCard");
-const runFailedCard       = document.getElementById("runFailedCard");
-const partialDebateCard   = document.getElementById("partialDebateCard");
-const errorsCard          = document.getElementById("errorsCard");
-
-let currentEvtSource  = null;
-let traceEventCount   = 0;
-let currentTicker     = "";
-let isSubmitting      = false;
-let agentOutputs      = {};  // agentName -> {summary, fullOutput, role, timestamp}
-let evidenceById      = {};  // "E1" -> Evidence dict
-
-function setStatus(msg, cls = "") {
-  statusEl.textContent = msg;
-  statusEl.className   = cls;
-  pulseEl.className    = cls === "running" ? "pulse active" : "pulse";
-}
-function show(el)  { el.style.display = "block"; }
-function hide(el)  { el.style.display = "none"; }
-function clear(el) { el.innerHTML = ""; }
-
-function enableTickerInput() {
-  isSubmitting = false;
-  analyzeBtn.disabled = false;
-  tickerInput.disabled = false;
-  tickerScreen.style.opacity = "1";
-  tickerScreen.style.pointerEvents = "auto";
-}
-
-function resetUI() {
-  [transcriptCard, verdictCard, rationaleCard, evidenceCard, agentReportsSection, confCard, runFailedCard, partialDebateCard, errorsCard, analyzeAnotherBtn, secondaryCards].forEach(hide);
-  ["transcriptFeed","confRows","errorsList","runFailedList","rationaleBody","evidenceBody","agentReportsGrid","verdictPoints","verdictRisks","verdictSubscores"]
-    .forEach(id => clear(document.getElementById(id)));
-  document.getElementById("confScore").textContent        = "";
-  document.getElementById("confExplain").textContent      = "";
-  document.getElementById("verdictReasoning").textContent = "";
-  document.getElementById("verdictWord").textContent      = "";
-  document.getElementById("verdictDate").textContent      = "";
-  verdictCard.classList.remove("verdict-buy", "verdict-hold", "verdict-avoid");
-  traceEventCount = 0;
-  agentOutputs = {};
-  evidenceById = {};
-  if (currentEvtSource) { currentEvtSource.close(); currentEvtSource = null; }
-  setStatus("", "");
-  enableTickerInput();
-}
-
-function linkifyCitations(rawText) {
-  let html = escapeHtml(rawText || "");
-  html = html
-    .replace(/\$[\d,.]+[BMK]?/g, m => `<strong>${m}</strong>`)
-    .replace(/₹[\d,.]+\s*(?:lakh|crore|cr)?/gi, m => `<strong>${m}</strong>`)
-    .replace(/\d+(?:\.\d+)?%/g, m => `<strong>${m}</strong>`)
-    .replace(/\d+(?:\.\d+)?\s*bps/gi, m => `<strong>${m}</strong>`)
-    .replace(/\bE(\d+)\b/g, (_, id) => `<span class="evidence-chip" data-eid="${id}">[E${id}]</span>`);
-  return html;
-}
-
-function attachChipHandlers(container) {
-  container.querySelectorAll(".evidence-chip").forEach(chip => {
-    chip.addEventListener("click", () => toggleEvidenceExpand(chip, chip.dataset.eid));
-  });
-}
-
-// ── Render evidence pack ──────────────────────────────────────────────────────
-function renderEvidenceItems(items) {
-  if (!Array.isArray(items) || !items.length) return;
-  items.forEach(ev => {
-    if (ev && ev.id) evidenceById[ev.id] = ev;
-  });
-
-  const evidenceBody = document.getElementById("evidenceBody");
-  const allItems = Object.values(evidenceById);
-  let html = `<p style="color:var(--muted); margin-bottom:12px;">${allItems.length} verified evidence item(s) collected. Click any <code>[E#]</code> chip above to inspect inline.</p>`;
-  allItems.forEach(ev => {
-    const unit = ev.unit ? ` ${escapeHtml(String(ev.unit))}` : "";
-    const valText = typeof ev.value_or_text === "string"
-      ? ev.value_or_text
-      : JSON.stringify(ev.value_or_text);
-    html += `
-      <div style="margin-bottom: 10px; padding: 10px 12px; background: rgba(74,222,128,.04); border: 1px solid rgba(74,222,128,.18); border-radius: 8px;">
-        <div class="evidence-expand-header">[${escapeHtml(ev.id)}] ${escapeHtml(ev.type || "")} · ${escapeHtml(ev.source || "Source")} · ${escapeHtml(String(ev.date || ""))}</div>
-        <div style="color: var(--text); font-weight: 600; margin-bottom: 4px;">${escapeHtml(ev.description || "")}</div>
-        <div style="color: var(--muted); font-size: 13px;">${escapeHtml(valText)}${unit}</div>
-      </div>
-    `;
-  });
-  evidenceBody.innerHTML = html;
-  show(evidenceCard);
-}
-
-// ── Render verdict ────────────────────────────────────────────────────────────
-function renderVerdict(v) {
-  const wordEl = document.getElementById("verdictWord");
-  const dateEl = document.getElementById("verdictDate");
-
-  const raw = (v.verdict || "").toString().trim().toLowerCase();
-  const normalized = raw === "buy" ? "Buy" : raw === "hold" ? "Hold" : raw === "avoid" ? "Avoid" : "";
-
-  wordEl.textContent = normalized;
-  verdictCard.classList.remove("verdict-buy", "verdict-hold", "verdict-avoid");
-  if (normalized) {
-    verdictCard.classList.add("verdict-" + normalized.toLowerCase());
-  }
-
-  const now = new Date();
-  dateEl.textContent = `${now.getDate()} ${now.toLocaleString(undefined, { month: 'short' })} ${now.getFullYear()}`;
-  document.getElementById("verdictReasoning").innerHTML = linkifyCitations(v.reasoning || "");
-  attachChipHandlers(document.getElementById("verdictReasoning"));
-
-  // Bull & bear points
-  const pointsEl = document.getElementById("verdictPoints");
-  const bulls = Array.isArray(v.bull_points) ? v.bull_points : [];
-  const bears = Array.isArray(v.bear_points) ? v.bear_points : [];
-  if (bulls.length || bears.length) {
-    pointsEl.innerHTML = `
-      <div class="points-col bull-col">
-        <div class="points-col-head">Top Bull Points</div>
-        <ul>${bulls.map(p => `<li>${linkifyCitations(p)}</li>`).join("")}</ul>
-      </div>
-      <div class="points-col bear-col">
-        <div class="points-col-head">Top Bear Points</div>
-        <ul>${bears.map(p => `<li>${linkifyCitations(p)}</li>`).join("")}</ul>
-      </div>
-    `;
-    pointsEl.style.display = "grid";
-    attachChipHandlers(pointsEl);
-  }
-
-  // Key risks
-  const risksEl = document.getElementById("verdictRisks");
-  const risks = Array.isArray(v.key_risks) ? v.key_risks : [];
-  if (risks.length) {
-    risksEl.innerHTML = `
-      <div class="risks-label">Key Risks</div>
-      <ul class="risks-list">${risks.map(r => `<li>${linkifyCitations(r)}</li>`).join("")}</ul>
-    `;
-    risksEl.style.display = "block";
-    attachChipHandlers(risksEl);
-  }
-
-  // Sub-scores
-  const ssEl = document.getElementById("verdictSubscores");
-  if (v.sub_scores) {
-    const dims = [
-      ["Fundamentals", v.sub_scores.fundamentals],
-      ["Growth",       v.sub_scores.growth],
-      ["Valuation",    v.sub_scores.valuation],
-      ["Sentiment",    v.sub_scores.sentiment],
-      ["Technicals",   v.sub_scores.technicals],
-    ];
-    ssEl.innerHTML = dims
-      .map(([label, val]) => {
-        const txt = val == null ? "N/A" : `${Number(val).toFixed(1)}/10`;
-        return `<span class="subscore-pill">${label}: ${txt}</span>`;
-      })
-      .join("");
-    ssEl.style.display = "flex";
-  }
-
-  // Rationale card
-  const rationaleBody = document.getElementById("rationaleBody");
-  rationaleBody.innerHTML = linkifyCitations(v.reasoning || "");
-  attachChipHandlers(rationaleBody);
-
-  // Append full verdict details to Judge agent report
-  if (agentOutputs["Judge"]) {
-    const parts = [v.reasoning || ""];
-    if (bulls.length) parts.push("Bull points:\n- " + bulls.join("\n- "));
-    if (bears.length) parts.push("Bear points:\n- " + bears.join("\n- "));
-    if (risks.length) parts.push("Key risks:\n- " + risks.join("\n- "));
-    agentOutputs["Judge"].fullOutput = parts.join("\n\n");
-    renderAgentReportsGrid();
-  }
-
-  show(verdictCard);
-  show(rationaleCard);
-  show(agentReportsSection);
-  show(analyzeAnotherBtn);
-  show(secondaryCards);
-  verdictCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text == null ? "" : String(text);
-  return div.innerHTML;
-}
-
-function toggleEvidenceExpand(chip, eid) {
-  const key = "E" + eid;
-  const next = chip.nextElementSibling;
-  if (next && next.classList.contains("evidence-expand-inline") && next.dataset.eid === eid) {
-    next.remove();
-    return;
-  }
-
-  const ev = evidenceById[key];
-  const expandDiv = document.createElement('div');
-  expandDiv.className = 'evidence-expand evidence-expand-inline open';
-  expandDiv.dataset.eid = eid;
-  if (ev) {
-    const unit = ev.unit ? ` ${escapeHtml(String(ev.unit))}` : "";
-    const val = typeof ev.value_or_text === "string"
-      ? ev.value_or_text
-      : JSON.stringify(ev.value_or_text);
-    expandDiv.innerHTML = `
-      <div class="evidence-expand-header">[${escapeHtml(ev.id)}] ${escapeHtml(ev.type || "")} · ${escapeHtml(ev.source || "")} · ${escapeHtml(String(ev.date || ""))}</div>
-      <div style="color:var(--text); font-weight:600; margin-bottom:2px;">${escapeHtml(ev.description || "")}</div>
-      <div style="color:var(--muted);">${escapeHtml(val)}${unit}</div>
-    `;
-  } else {
-    expandDiv.innerHTML = `<div class="evidence-expand-header">[${escapeHtml(key)}]</div><div style="color: var(--muted);">Evidence item not loaded yet.</div>`;
-  }
-  chip.insertAdjacentElement('afterend', expandDiv);
-}
-
-// ── Render confidence ─────────────────────────────────────────────────────────
-function renderConfidence(c) {
-  document.getElementById("confScore").textContent  = c.score;
-  document.getElementById("confExplain").textContent = c.explanation || "";
-
-  const rows = [
-    ["Evidence coverage", c.evidence_coverage],
-    ["Data recency",      c.data_recency_score],
-    ["Fact-check pass",   c.fact_check_pass_rate],  // null → N/A
-    ["Argument gap",      c.argument_gap],
-    ["Signal agreement",  c.signal_agreement],
-  ];
-  const rowsEl = document.getElementById("confRows");
-  rows.forEach(([label, val]) => {
-    const row = document.createElement("div");
-    row.className = "conf-row";
-    if (val == null) {
-      // N/A — zero citations checked; show label and "N/A" text, no bar
-      row.innerHTML =
-        `<label>${label}</label>` +
-        `<div class="bar-track"><div class="bar-fill" style="width:0%"></div></div>` +
-        `<span class="conf-val" style="color:var(--muted2)">N/A</span>`;
-    } else {
-      const pct = Math.round(val * 100);
-      row.innerHTML =
-        `<label>${label}</label>` +
-        `<div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>` +
-        `<span class="conf-val">${pct}%</span>`;
-    }
-    rowsEl.appendChild(row);
-  });
-  show(confCard);
-}
-
-// ── Render run-failed state ───────────────────────────────────────────────────
-function renderRunFailed(data) {
-  const ul = document.getElementById("runFailedList");
-  (data.reasons || ["Unknown failure."]).forEach(r => {
-    const li = document.createElement("li");
-    // Trim the "AgentName: FAILED: " prefix to keep the message readable
-    li.textContent = r.replace(/^[A-Za-z]+:\s*FAILED:\s*/i, "");
-    ul.appendChild(li);
-  });
-  show(runFailedCard);
-  runFailedCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-// ── Render partial debate banner ────────────────────────────────────────────────
-function renderPartialDebate(data) {
-  const msgEl = document.getElementById("partialDebateMsg");
-  const agents = data.failed_agents || [];
-  if (agents.length === 1) {
-    msgEl.textContent = `Partial debate: ${agents[0]} failed`;
-  } else if (agents.length > 1) {
-    msgEl.textContent = `Partial debate: ${agents.slice(0, -1).join(", ")} and ${agents[agents.length - 1]} failed`;
-  } else {
-    msgEl.textContent = "Partial debate: some agents failed";
-  }
-  show(partialDebateCard);
-  partialDebateCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-// ── Agent name → CSS class ────────────────────────────────────────────────────
-const AGENT_CLASS = {
-  // Phase 1 fan-out specialists
-  FundamentalsAnalyst: "analyst",
-  NewsAnalyst:         "analyst",
-  SentimentAnalyst:    "analyst",
-  // Existing agents
-  Researcher:          "researcher",
-  Analyst:             "analyst",
-  ChartReader:         "analyst",
-  Optimist:            "optimist",
-  Skeptic:             "skeptic",
-  Judge:               "judge",
-  FactCheckGate:       "fact",
-  RetryCoordinator:    "retry",
-  Confidence:          "conf",
-};
-
-// ── Render trace entry → build live transcript & Agent Reports grid ──────────
-function _appendTranscriptRow(tagName, bodyHtml, failures = []) {
-  show(transcriptCard);
-  const cls = AGENT_CLASS[tagName] || "";
-  const row = document.createElement("div");
-  row.className = "trace-row";
-  const fcHtml = (failures && failures.length)
-    ? `<div class="fc-fail">${escapeHtml(failures.join(" | "))}</div>`
-    : "";
-  row.innerHTML = `
-    <div class="agent-tag ${cls}">${escapeHtml(tagName)}</div>
-    <div class="trace-body">
-      <div class="trace-summary">${bodyHtml}</div>
-      ${fcHtml}
-    </div>
-  `;
-  attachChipHandlers(row);
-  transcriptFeed.appendChild(row);
-  transcriptFeed.scrollTop = transcriptFeed.scrollHeight;
-}
-
-function renderDebateUpdate(data) {
-  if (!data || typeof data !== "object") return;
-  if (data.analyst_brief) {
-    const ab = data.analyst_brief;
-    const text = [
-      ab.positives?.length ? "Positives:\n+ " + ab.positives.join("\n+ ") : "",
-      ab.risks?.length ? "Risks:\n- " + ab.risks.join("\n- ") : "",
-      ab.notable_numbers?.length ? "Notable:\n# " + ab.notable_numbers.join("\n# ") : "",
-    ].filter(Boolean).join("\n\n");
-    if (agentOutputs["Analyst"]) agentOutputs["Analyst"].fullOutput = text;
-    if (text) _appendTranscriptRow("Analyst", linkifyCitations(text).replace(/\n/g, "<br>"));
-  }
-  if (data.technicals) {
-    if (agentOutputs["ChartReader"]) agentOutputs["ChartReader"].fullOutput = data.technicals;
-    _appendTranscriptRow("ChartReader", linkifyCitations(data.technicals));
-  }
-  if (data.bull_case && data.bull_case.claims) {
-    const bc = data.bull_case;
-    const lines = bc.claims.map(c => "▲ " + c);
-    if (bc.rebuttal) lines.push("Rebuttal: " + bc.rebuttal);
-    const full = lines.join("\n");
-    if (!agentOutputs["Optimist"]) agentOutputs["Optimist"] = { role: "Optimist", summary: "", fullOutput: full, timestamp: "", factCheckFailures: [] };
-    else agentOutputs["Optimist"].fullOutput = full;
-    const html = bc.rebuttal
-      ? `<strong>Rebuttal:</strong> ${linkifyCitations(bc.rebuttal)}`
-      : bc.claims.map(c => `▲ ${linkifyCitations(c)}`).join("<br>");
-    _appendTranscriptRow(bc.rebuttal ? "Optimist-Rebuttal" : "Optimist", html);
-  }
-  if (data.bear_case && data.bear_case.claims) {
-    const sc = data.bear_case;
-    const lines = sc.claims.map(c => "▼ " + c);
-    if (sc.rebuttal) lines.push("Rebuttal: " + sc.rebuttal);
-    const full = lines.join("\n");
-    if (!agentOutputs["Skeptic"]) agentOutputs["Skeptic"] = { role: "Skeptic", summary: "", fullOutput: full, timestamp: "", factCheckFailures: [] };
-    else agentOutputs["Skeptic"].fullOutput = full;
-    const html = sc.rebuttal
-      ? `<strong>Rebuttal:</strong> ${linkifyCitations(sc.rebuttal)}`
-      : sc.claims.map(c => `▼ ${linkifyCitations(c)}`).join("<br>");
-    _appendTranscriptRow(sc.rebuttal ? "Skeptic-Rebuttal" : "Skeptic", html);
-  }
-  renderAgentReportsGrid();
-}
-
-function renderTraceEntry(entry) {
-  traceEventCount++;
-
-  const agentName = entry.agent;
-  const timestamp = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-  _appendTranscriptRow(
-    agentName,
-    escapeHtml(entry.output_summary || ""),
-    entry.fact_check_failures || []
-  );
-
-  if (!agentOutputs[agentName]) {
-    agentOutputs[agentName] = {
-      role: agentName,
-      summary: entry.output_summary || "",
-      fullOutput: entry.output || entry.output_summary || "",
-      timestamp: timestamp,
-      factCheckFailures: entry.fact_check_failures || [],
-      retryNumber: entry.retry_number || null
-    };
-  } else {
-    agentOutputs[agentName].summary = entry.output_summary || agentOutputs[agentName].summary;
-    if (!agentOutputs[agentName].fullOutput) {
-      agentOutputs[agentName].fullOutput = entry.output || entry.output_summary || "";
-    }
-    agentOutputs[agentName].timestamp = timestamp;
-    if (entry.fact_check_failures && entry.fact_check_failures.length > 0) {
-      agentOutputs[agentName].factCheckFailures = [...(agentOutputs[agentName].factCheckFailures || []), ...entry.fact_check_failures];
-    }
-  }
-
-  renderAgentReportsGrid();
-}
-
-function renderAgentReportsGrid() {
-  show(agentReportsSection);
-  const grid = agentReportsGrid;
-  grid.innerHTML = "";
-
-  // Define the agent order we want to display
-  const agentOrder = [
-    "FundamentalsAnalyst",
-    "NewsAnalyst", 
-    "SentimentAnalyst",
-    "ChartReader",
-    "Optimist",
-    "Skeptic",
-    "Judge"
-  ];
-
-  // Also include any agents that actually produced output but aren't in the standard list
-  const allAgents = [...new Set([...agentOrder, ...Object.keys(agentOutputs)])];
-
-  allAgents.forEach(agentName => {
-    const output = agentOutputs[agentName];
-    const hasOutput = !!output;
-    
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "agent-report-btn" + (hasOutput ? "" : " disabled");
-    btn.style.opacity = hasOutput ? "1" : "0.5";
-    if (!hasOutput) btn.disabled = true;
-    
-    const displayName = formatAgentName(agentName);
-    
-    btn.innerHTML = `
-      <span class="agent-name">${escapeHtml(displayName)}</span>
-      <span class="agent-chevron">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-      </span>
-    `;
-    
-    if (hasOutput) {
-      btn.addEventListener("click", () => toggleAgentReport(btn, agentName, output));
-    }
-    
-    grid.appendChild(btn);
-  });
-}
-
-function formatAgentName(name) {
-  // Convert camelCase/PascalCase to Title Case with spaces
-  return name
-    .replace(/([A-Z])/g, ' $1')
-    .replace(/^./, str => str.toUpperCase())
-    .trim();
-}
-
-function toggleAgentReport(btn, agentName, output) {
-  const isOpen = btn.classList.toggle("open");
-  
-  // Remove any existing content panel
-  let contentPanel = btn.parentNode.querySelector(`.agent-report-content[data-agent="${agentName}"]`);
-  if (contentPanel) {
-    contentPanel.remove();
-  }
-  
-  if (isOpen) {
-    // Create content panel
-    contentPanel = document.createElement("div");
-    contentPanel.className = "agent-report-content open";
-    contentPanel.dataset.agent = agentName;
-    
-    const factCheckHtml = output.factCheckFailures && output.factCheckFailures.length > 0
-      ? `<div style="margin-top: 10px; padding: 8px 12px; background: rgba(239,68,68,.1); border: 1px solid rgba(239,68,68,.3); border-radius: 6px; font-size: 12px; color: var(--red);">
-           <strong>Fact-check failures:</strong> ${escapeHtml(output.factCheckFailures.join(" | "))}
-         </div>`
-      : "";
-    
-    const retryHtml = output.retryNumber
-      ? `<div class="agent-role">Retry ${output.retryNumber}</div>`
-      : "";
-    
-    contentPanel.innerHTML = `
-      ${retryHtml}
-      <div class="agent-role">${escapeHtml(output.role)}</div>
-      <div style="white-space: pre-wrap;">${linkifyCitations(output.fullOutput || output.summary || "No output available.")}</div>
-      ${factCheckHtml}
-    `;
-    attachChipHandlers(contentPanel);
-    
-    // Insert after the button
-    btn.insertAdjacentElement("afterend", contentPanel);
-  }
-}
-
-// ── Render fetch errors ───────────────────────────────────────────────────────
-function renderErrors(errors) {
-  if (!errors || !errors.length) return;
-  // Collapse repeated "fundamental 'X' not available for TICKER" lines into one.
-  const fundPattern = /^fundamental '([^']+)' not available for (.+)$/;
-  const fundGroups  = {};   // ticker → count
-  const other       = [];
-  errors.forEach(e => {
-    const m = e.match(fundPattern);
-    if (m) { const key = m[2]; fundGroups[key] = (fundGroups[key] || 0) + 1; }
-    else    { other.push(e); }
-  });
-  const collapsed = [...other];
-  Object.entries(fundGroups).forEach(([ticker, n]) => {
-    collapsed.push(`${n} fundamental field${n > 1 ? "s" : ""} not available for ${ticker}`);
-  });
-  const ul = document.getElementById("errorsList");
-  collapsed.forEach(e => {
-    const li = document.createElement("li"); li.textContent = e; ul.appendChild(li);
-  });
-  show(errorsCard);
-}
-
-// ── Start analysis ────────────────────────────────────────────────────────────
-async function startAnalysis() {
-  if (isSubmitting) return;
-  const ticker = tickerInput.value.trim().toUpperCase();
-  if (!ticker) { setStatus("Enter a ticker symbol.", "error"); return; }
-
-  currentTicker = ticker;
-  resetUI();
-  isSubmitting = true;
-  analyzeBtn.disabled = true;
-  tickerInput.disabled = true;
-  tickerScreen.style.opacity = "0.6";
-  tickerScreen.style.pointerEvents = "none";
-  setStatus("Initialising debate for " + ticker + " …", "running");
-
-  let runId;
-  try {
-    const token   = getJwt();
-    const headers = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = "Bearer " + token;
-    const resp = await fetch(API_BASE + "/analyze", {
-      method: "POST", headers, body: JSON.stringify({ ticker }),
-    });
-    if (!resp.ok) { const e = await resp.json(); throw new Error(e.detail || resp.statusText); }
-    runId = (await resp.json()).run_id;
-    setStatus("Agents running for " + ticker + " — typically 30–90 s …", "running");
-  } catch (e) {
-    setStatus("Error: " + e.message, "error");
-    enableTickerInput();
-    return;
-  }
-
-  const evtSource = new EventSource(API_BASE + "/stream/" + runId);
-  currentEvtSource = evtSource;
-
-  evtSource.addEventListener("evidence", e => {
-    try { renderEvidenceItems(JSON.parse(e.data)); } catch (_) {}
-  });
-  evtSource.addEventListener("debate_update", e => {
-    try { renderDebateUpdate(JSON.parse(e.data)); } catch (_) {}
-  });
-  evtSource.addEventListener("trace_entry", e => {
-    try { renderTraceEntry(JSON.parse(e.data)); } catch (_) {}
-  });
-  evtSource.addEventListener("verdict", e => {
-    try { renderVerdict(JSON.parse(e.data)); } catch (_) {}
-  });
-  evtSource.addEventListener("confidence", e => {
-    try { renderConfidence(JSON.parse(e.data)); } catch (_) {}
-  });
-  evtSource.addEventListener("partial_debate", e => {
-    try { renderPartialDebate(JSON.parse(e.data)); } catch (_) {}
-  });
-  evtSource.addEventListener("run_failed", e => {
-    try {
-      const d = JSON.parse(e.data);
-      renderRunFailed(d);
-      setStatus("Analysis failed for " + ticker + " — see details below.", "error");
-    } catch (_) {}
-  });
-  evtSource.addEventListener("error", e => {
-    // Named SSE "error" event = fetch warnings list from the server
-    try { const d = JSON.parse(e.data); renderErrors(Array.isArray(d) ? d : [String(d)]); } catch (_) {}
-  });
-  let streamDone = false;
-  evtSource.addEventListener("done", () => {
-    streamDone = true;
-    evtSource.close(); currentEvtSource = null;
-    enableTickerInput();
-    // Only overwrite status with "complete" if a run_failed wasn't already shown
-    if (statusEl.className !== "error") {
-      setStatus("Debate complete for " + ticker + ".", "done");
-    }
-  });
-  // onerror fires both for true disconnects AND for the natural close after "done".
-  // Check readyState first (CLOSED = clean close), then streamDone flag as backup.
-  evtSource.onerror = () => {
-    if (evtSource.readyState === EventSource.CLOSED) return;   // clean close — ignore
-    if (streamDone) return;                                     // backup guard
-    if (evtSource.readyState === EventSource.CONNECTING) return; // auto-reconnect — ignore
-    setStatus("Stream disconnected — check the server.", "error");
-    evtSource.close();
-    enableTickerInput();
-  };
-}
-
-tickerForm.addEventListener("submit", e => { e.preventDefault(); startAnalysis(); });
-
-// CTA & Secondary cards
-analyzeAnotherBtn.addEventListener("click", () => {
-  resetUI();
-  tickerInput.focus();
-  tickerInput.select();
-});
-document.getElementById("historyCard").addEventListener("click", () => {
-  window.location.href = "/dashboard.html";
-});
-document.getElementById("apiDocsCard").addEventListener("click", () => {
-  window.open(API_BASE + "/docs", "_blank", "noopener");
-});
-
-// ── Boot ──────────────────────────────────────────────────────────────────────
-initGoogleSSO();
-bootApp();
-
-// ── Prefill ticker from ?ticker= query param after login ──────────────────────
-// Called once showApp() transitions to the main UI.
-(function prefillTickerFromQuery() {
-  const raw = new URLSearchParams(window.location.search).get("ticker");
-  if (!raw) return;
-  const symbol = raw.trim().toUpperCase();
-  // Try immediately (already logged in path); also hook into showApp so it fires
-  // after an auth flow completes in the same page load.
-  const origShowApp = showApp;
-  window.showApp = function(displayName) {
-    origShowApp(displayName);
-    const input = document.getElementById("tickerInput");
-    if (input && !input.value) {
-      input.value = symbol;
-      input.focus();
-    }
-  };
-  // If the app is already visible right now (bootApp ran first), set it directly.
-  const input = document.getElementById("tickerInput");
-  if (input && document.getElementById("app").style.display !== "none") {
-    if (!input.value) input.value = symbol;
-  }
-})();
-</script>
 </body>
 </html>

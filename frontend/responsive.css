@@ -1,0 +1,140 @@
+/* ============================================
+   RESPONSIVE DESIGN — MOBILE FIRST
+   ============================================ */
+
+/* ── Tablet: 768px – 1199px ── */
+@media (max-width: 1199px) {
+    .dashboard-grid {
+        grid-template-columns: 300px 1fr;
+        grid-template-rows: auto auto;
+    }
+
+    .sidebar-right {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: var(--spacing-lg);
+    }
+}
+
+@media (max-width: 1024px) {
+    .dashboard-grid {
+        grid-template-columns: 280px 1fr;
+    }
+
+    .ticker-symbol {
+        font-size: var(--font-size-xl);
+    }
+
+    .hero-title {
+        font-size: var(--font-size-2xl);
+    }
+}
+
+/* ── Mobile: < 768px ── */
+@media (max-width: 768px) {
+    .header-container {
+        padding: 0 var(--spacing-md);
+        gap: var(--spacing-md);
+    }
+
+    .header-center {
+        display: none;
+    }
+
+    .logo-text {
+        font-size: var(--font-size-lg);
+    }
+
+    .dashboard-grid {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto;
+    }
+
+    .sidebar-left {
+        order: 1;
+    }
+
+    .main-content {
+        order: 2;
+    }
+
+    .sidebar-right {
+        order: 3;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .hero-title {
+        font-size: var(--font-size-xl);
+    }
+
+    .search-input {
+        font-size: var(--font-size-sm);
+        padding: var(--spacing-md);
+        padding-right: 56px;
+    }
+
+    .main-container {
+        padding: var(--spacing-md);
+    }
+
+    .agent-timeline {
+        gap: var(--spacing-sm);
+        padding: var(--spacing-sm);
+    }
+
+    .timeline-node {
+        min-width: 70px;
+        padding: var(--spacing-sm);
+    }
+
+    .node-icon {
+        width: 32px;
+        height: 32px;
+        font-size: var(--font-size-base);
+    }
+
+    .node-name {
+        font-size: 10px;
+    }
+
+    .verdict-text {
+        font-size: var(--font-size-2xl);
+    }
+
+    .confidence-circle {
+        width: 140px;
+        height: 140px;
+    }
+
+    .breakdown-item {
+        grid-template-columns: 70px 1fr 44px;
+    }
+
+    .user-name {
+        display: none;
+    }
+}
+
+/* ── Small Mobile: < 480px ── */
+@media (max-width: 480px) {
+    .verdict-actions {
+        flex-direction: row;
+        gap: var(--spacing-sm);
+    }
+
+    .btn-action {
+        padding: var(--spacing-sm) var(--spacing-md);
+        font-size: var(--font-size-xs);
+    }
+
+    .price-info {
+        grid-template-columns: 1fr 1fr;
+        gap: var(--spacing-sm);
+    }
+
+    .modal-content {
+        width: 95%;
+    }
+}

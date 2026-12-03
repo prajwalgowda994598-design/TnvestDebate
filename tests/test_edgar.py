@@ -114,3 +114,49 @@ class TestEdgarFilings:
 
         assert excerpts == []
         assert any("No 10-K filing" in e for e in errors)
+
+
+class TestEdgarIndianTickerMessage:
+    """
+    Spec requirement: Indian tickers must record
+    'EDGAR unavailable for Indian tickers' (or equivalent) in fetch_errors.
+    """
+
+    def test_ns_ticker_records_edgar_unavailable(self):
+        """The error message for a .NS ticker must indicate EDGAR is unavailable."""
+        excerpts, errors = fetch_filing_excerpts("TCS.NS")
+
+        assert excerpts == []
+        assert len(errors) >= 1
+        # Spec: "record 'EDGAR unavailable for Indian tickers' in fetch_errors"
+        combined = " ".join(errors).lower()
+        assert "edgar" in combined
+        assert any(
+            "indian" in e.lower() or ".ns" in e.lower() or ".bo" in e.lower()
+            for e in errors
+        )
+
+    def test_bo_ticker_records_edgar_unavailable(self):
+        """The error message for a .BO ticker must indicate EDGAR is unavailable."""
+        excerpts, errors = fetch_filing_excerpts("HDFC.BO")
+
+        assert excerpts == []
+        combined = " ".join(errors).lower()
+        assert "edgar" in combined
+
+    def test_us_ticker_does_not_get_indian_skip(self):
+        """AAPL must NOT be skipped with the Indian ticker message."""
+        # Mock CIK lookup to fail (network call blocked) — but the Indian skip
+        # must NOT be the reason.
+        cik_resp = MagicMock()
+        cik_resp.text = "<html>no CIK</html>"
+        cik_resp.raise_for_status.return_value = None
+
+        with patch("app.tools.edgar.requests.get", return_value=cik_resp):
+            excerpts, errors = fetch_filing_excerpts("AAPL")
+
+        assert excerpts == []
+        # Error must be about CIK, not about Indian tickers
+        combined = " ".join(errors).lower()
+        assert "indian" not in combined
+        assert "cik" in combined or "not found" in combined

@@ -122,13 +122,16 @@ def print_debate(state: GraphState) -> None:
     # ── Confidence breakdown ───────────────────────────────────────────────────
     conf = state.confidence
     if conf:
+        def _pct(v) -> str:
+            return f"{v:.2f}" if v is not None else "N/A"
+
         print(f"\n[Confidence Score]  {conf.score}/100")
         print(f"  ⚠  NOT a calibrated probability — heuristic formula only")
         print(f"  evidence_coverage   {conf.evidence_coverage:.2f}")
         print(f"  data_recency        {conf.data_recency_score:.2f}")
-        print(f"  fact_check_pass     {conf.fact_check_pass_rate:.2f}")
+        print(f"  fact_check_pass     {_pct(conf.fact_check_pass_rate)}")
         print(f"  argument_gap        {conf.argument_gap:.2f}")
-        print(f"  signal_agreement    {conf.signal_agreement:.2f}")
+        print(f"  signal_agreement    {_pct(conf.signal_agreement)}")
         print(f"  → {conf.explanation}")
     else:
         print("\n[Confidence Score]  not computed")

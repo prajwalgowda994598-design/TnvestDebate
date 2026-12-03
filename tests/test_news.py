@@ -156,3 +156,57 @@ class TestFetchHeadlines:
         assert "AAPL+stock" in us_url
         assert "gl=IN" in in_url
         assert "RELIANCE+NSE+share" in in_url
+
+
+class TestNewsRSSQueryBuilding:
+    """
+    Verify RSS URL construction for key tickers.
+    TCS.NS must use Indian Google News endpoint.
+    AAPL must use US Google News endpoint.
+    """
+
+    def test_tcs_ns_uses_india_endpoint(self):
+        from app.tools.news import _build_rss_url
+
+        url = _build_rss_url("TCS.NS")
+        assert "gl=IN" in url, f"Expected gl=IN for TCS.NS, got: {url}"
+        # 'TCS' should appear in the query (company base name)
+        assert "TCS" in url or "tcs" in url.lower()
+
+    def test_tcs_ns_query_has_nse_share_keywords(self):
+        from app.tools.news import _build_rss_url
+
+        url = _build_rss_url("TCS.NS")
+        assert "NSE" in url or "share" in url.lower(), (
+            f"Expected NSE/share in TCS.NS URL, got: {url}"
+        )
+
+    def test_aapl_uses_us_endpoint(self):
+        from app.tools.news import _build_rss_url
+
+        url = _build_rss_url("AAPL")
+        assert "gl=US" in url, f"Expected gl=US for AAPL, got: {url}"
+
+    def test_tcs_ns_headlines_fetched_successfully(self):
+        """Full fetch_headlines path works for TCS.NS with mocked RSS."""
+        from types import SimpleNamespace
+
+        titles = [f"TCS Q{i} results beat estimates" for i in range(1, 6)]
+        entries = []
+        for t in titles:
+            e = SimpleNamespace(
+                title=t,
+                link=f"https://example.com/{t[:10]}",
+                source=SimpleNamespace(title="Economic Times"),
+                published_parsed=(2024, 6, 1, 12, 0, 0, 0, 0, 0),
+                updated_parsed=None,
+            )
+            entries.append(e)
+        feed = SimpleNamespace(entries=entries, bozo=False, bozo_exception=None)
+
+        with patch("app.tools.news.feedparser.parse", return_value=feed):
+            headlines, errors = fetch_headlines("TCS.NS")
+
+        assert len(headlines) >= 1
+        assert errors == []
+        assert all("title" in h for h in headlines)

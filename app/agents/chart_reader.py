@@ -221,7 +221,48 @@ def run_chart_reader(state: GraphState) -> dict:
 
     technicals = llm_summary if llm_summary else _fallback_summary(indicators)
 
-    # ── 5. Trace ──────────────────────────────────────────────────────────────
+    # ── 5. Build structured indicators snapshot for the frontend ─────────────
+    # This dict is stored alongside `technicals` so the SSE layer and the
+    # frontend can render a mini indicator table without parsing the text summary.
+    indicators_snapshot: dict = {}
+    _snap_keys = [
+        "sma_50", "sma_200", "rsi_14",
+        "macd_line", "macd_histogram",
+        "bb_upper", "bb_lower",
+        "volatility_pct", "max_drawdown_pct", "trend_regime",
+    ]
+    for k in _snap_keys:
+        v = indicators.get(k)
+        if v is not None:
+            indicators_snapshot[k] = v
+
+    # Derive a simple buy/neutral/sell signal from the computed values.
+    _regime   = indicators.get("trend_regime", "sideways")
+    _rsi_val  = indicators.get("rsi_14")
+    _macd_h   = indicators.get("macd_histogram")
+    _bull_pts = sum([
+        _regime == "uptrend",
+        _rsi_val is not None and 40 <= _rsi_val <= 70,   # healthy, not overbought
+        _macd_h is not None and _macd_h > 0,
+    ])
+    _bear_pts = sum([
+        _regime == "downtrend",
+        _rsi_val is not None and (_rsi_val > 70 or _rsi_val < 30),
+        _macd_h is not None and _macd_h < 0,
+    ])
+    if _bull_pts >= 2 and _bull_pts > _bear_pts:
+        _signal = "bullish"
+    elif _bear_pts >= 2 and _bear_pts > _bull_pts:
+        _signal = "bearish"
+    else:
+        _signal = "neutral"
+    indicators_snapshot["signal"] = _signal
+
+    # Keep last 50 closes for the frontend sparkline (oldest first).
+    # Stored as a plain list of floats — compact enough for one SSE message.
+    sparkline_prices = closes[-50:] if len(closes) >= 50 else closes
+
+    # ── 6. Trace ──────────────────────────────────────────────────────────────
     n_computed = sum(1 for v in indicators.values() if v is not None)
     trace_entry = AgentCall(
         agent="ChartReader",
@@ -230,15 +271,18 @@ def run_chart_reader(state: GraphState) -> dict:
         output_summary=(
             f"indicators_computed={n_computed}, "
             f"new_evidence={len(new_evidence) - initial_ev_count}, "
+            f"signal={_signal}, "
             f"llm={'yes' if llm_summary else 'fallback'}"
         ),
     )
     log.info("ChartReader: %s", trace_entry.output_summary)
 
     return {
-        "evidence_pack": new_evidence,
-        "technicals": technicals,
-        "fetch_errors": errors,
-        "trace": state.trace + [trace_entry],
-        "reachable_sources": {**state.reachable_sources, "ChartReader": reachable},
+        "evidence_pack":        new_evidence,
+        "technicals":           technicals,
+        "indicators_snapshot":  indicators_snapshot,
+        "sparkline_prices":     sparkline_prices,
+        "fetch_errors":         errors,
+        "trace":                state.trace + [trace_entry],
+        "reachable_sources":    {**state.reachable_sources, "ChartReader": reachable},
     }

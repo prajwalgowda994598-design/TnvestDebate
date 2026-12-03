@@ -202,3 +202,238 @@ class TestValidateTicker:
         low = err.lower()
         assert "unreachable" in low
         assert "ticker not found" not in low
+
+
+# ── Researcher evidence-count tests (AAPL ≥8, TCS.NS ≥5) ─────────────────────
+# These tests mock the full data layer and verify the Researcher node produces
+# the minimum number of evidence items required by Phase 1 success criteria.
+
+import sys
+import os
+
+# Allow importing from the investdebate/ root when running pytest from that dir
+_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _root not in sys.path:
+    sys.path.insert(0, _root)
+
+
+def _make_full_history_df() -> "pd.DataFrame":
+    """Return 365 rows of mock price history (enough for 52w range + 1m/3m change)."""
+    base = date(2024, 1, 2)
+    n = 365
+    index = pd.DatetimeIndex(
+        [pd.Timestamp(base + timedelta(days=i)) for i in range(n)]
+    )
+    return pd.DataFrame(
+        {
+            "Open":   [150.0 + i * 0.1 for i in range(n)],
+            "High":   [155.0 + i * 0.1 for i in range(n)],
+            "Low":    [148.0 + i * 0.1 for i in range(n)],
+            "Close":  [152.0 + i * 0.1 for i in range(n)],
+            "Volume": [50_000_000 for _ in range(n)],
+        },
+        index=index,
+    )
+
+
+_AAPL_INFO = {
+    "trailingPE":        28.5,
+    "forwardPE":         25.0,
+    "priceToBook":        4.2,
+    "totalRevenue":       400_000_000_000,
+    "grossMargins":       0.44,
+    "operatingMargins":   0.30,
+    "profitMargins":      0.26,
+    "trailingEps":         6.11,
+    "revenueGrowth":       0.05,
+    "earningsGrowth":      0.07,
+    "debtToEquity":       150.0,
+    "currentRatio":         1.1,
+    "freeCashflow":       90_000_000_000,
+    "dividendYield":       0.0049,
+    "fiftyTwoWeekHigh":  199.62,
+    "fiftyTwoWeekLow":   124.17,
+    "beta":                1.24,
+    "marketCap":       3_000_000_000_000,
+    "sector":          "Technology",
+    "industry":        "Consumer Electronics",
+    "country":         "United States",
+    "currency":        "USD",
+    "longBusinessSummary": "Apple Inc. designs and markets smartphones.",
+}
+
+_TCS_INFO = {
+    "trailingPE":        23.0,
+    "totalRevenue":       2_500_000_000_000,
+    "grossMargins":       0.38,
+    "operatingMargins":   0.25,
+    "profitMargins":      0.19,
+    "marketCap":          14_000_000_000_000,
+    "sector":             "Technology",
+    "industry":           "IT Services",
+    "country":            "India",
+    "currency":           "INR",
+    "longBusinessSummary": "Tata Consultancy Services is an IT services company.",
+}
+
+
+def _make_feed_ns(titles):
+    """Minimal feedparser-like feed for Indian ticker news tests."""
+    from types import SimpleNamespace
+    entries = []
+    for t in titles:
+        e = SimpleNamespace(
+            title=t, link=f"https://example.com/ns/{t[:8]}",
+            source=SimpleNamespace(title="Economic Times"),
+            published_parsed=(2024, 6, 1, 12, 0, 0, 0, 0, 0),
+            updated_parsed=None,
+        )
+        entries.append(e)
+    return SimpleNamespace(entries=entries, bozo=False, bozo_exception=None)
+
+
+class TestResearcherEvidenceCount:
+    """
+    Success-criteria tests:
+      • AAPL evidence pack has ≥ 8 items
+      • TCS.NS evidence pack has ≥ 5 items
+    All network calls are mocked; no real API calls occur.
+    """
+
+    def _run_researcher(self, ticker, info, with_edgar=True, edgar_responses=None):
+        """Helper: mock all three data sources and run the Researcher node."""
+        from app.agents.researcher import run_researcher
+        from app.graph.state import GraphState
+
+        mock_ticker_obj = MagicMock()
+        mock_ticker_obj.history.return_value = _make_full_history_df()
+        mock_ticker_obj.info = info
+
+        news_titles = [f"Breaking news about {ticker} number {i}" for i in range(10)]
+        mock_feed = _make_feed_ns(news_titles)
+
+        if with_edgar and edgar_responses:
+            with (
+                patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker_obj),
+                patch("app.tools.news.feedparser.parse", return_value=mock_feed),
+                patch("app.tools.edgar.requests.get", side_effect=edgar_responses),
+            ):
+                state = GraphState(ticker=ticker)
+                return run_researcher(state)
+        else:
+            with (
+                patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker_obj),
+                patch("app.tools.news.feedparser.parse", return_value=mock_feed),
+            ):
+                state = GraphState(ticker=ticker)
+                return run_researcher(state)
+
+    def test_aapl_evidence_pack_has_at_least_8_items(self):
+        """AAPL must produce ≥ 8 evidence items (price + fundamentals + news + filing)."""
+        # Mock SEC EDGAR responses for AAPL
+        cik_resp = MagicMock()
+        cik_resp.text = "CIK=0000320193"
+        cik_resp.raise_for_status.return_value = None
+
+        submissions_resp = MagicMock()
+        submissions_resp.raise_for_status.return_value = None
+        submissions_resp.json.return_value = {
+            "filings": {
+                "recent": {
+                    "form":             ["10-K"],
+                    "accessionNumber":  ["0000320193-24-000001"],
+                    "primaryDocument":  ["aapl-20231230.htm"],
+                    "filingDate":       ["2024-11-01"],
+                }
+            }
+        }
+
+        doc_text = "<p>" + ("Apple reports record revenue. " * 200) + "</p>"
+        doc_resp = MagicMock()
+        doc_resp.text = doc_text
+        doc_resp.raise_for_status.return_value = None
+
+        result = self._run_researcher(
+            "AAPL",
+            _AAPL_INFO,
+            with_edgar=True,
+            edgar_responses=[cik_resp, submissions_resp, doc_resp],
+        )
+
+        pack = result["evidence_pack"]
+        assert len(pack) >= 8, (
+            f"AAPL evidence pack has {len(pack)} items — expected ≥ 8. "
+            f"fetch_errors: {result['fetch_errors']}"
+        )
+
+    def test_aapl_has_price_fundamental_news_and_filing_evidence(self):
+        """AAPL pack must contain all four evidence types."""
+        cik_resp = MagicMock()
+        cik_resp.text = "CIK=0000320193"
+        cik_resp.raise_for_status.return_value = None
+
+        sub_resp = MagicMock()
+        sub_resp.raise_for_status.return_value = None
+        sub_resp.json.return_value = {
+            "filings": {
+                "recent": {
+                    "form":            ["10-K"],
+                    "accessionNumber": ["0000320193-24-000001"],
+                    "primaryDocument": ["aapl-20231230.htm"],
+                    "filingDate":      ["2024-11-01"],
+                }
+            }
+        }
+
+        doc_resp = MagicMock()
+        doc_resp.text = "<p>" + ("AAPL revenue grew significantly. " * 200) + "</p>"
+        doc_resp.raise_for_status.return_value = None
+
+        result = self._run_researcher(
+            "AAPL", _AAPL_INFO,
+            with_edgar=True,
+            edgar_responses=[cik_resp, sub_resp, doc_resp],
+        )
+
+        pack = result["evidence_pack"]
+        types_present = {e.type for e in pack}
+        assert "price"       in types_present
+        assert "fundamental" in types_present
+        assert "news"        in types_present
+        assert "filing"      in types_present
+
+    def test_tcs_ns_evidence_pack_has_at_least_5_items(self):
+        """TCS.NS must produce ≥ 5 evidence items (EDGAR skipped gracefully)."""
+        result = self._run_researcher("TCS.NS", _TCS_INFO, with_edgar=False)
+
+        pack = result["evidence_pack"]
+        assert len(pack) >= 5, (
+            f"TCS.NS evidence pack has {len(pack)} items — expected ≥ 5. "
+            f"fetch_errors: {result['fetch_errors']}"
+        )
+
+    def test_tcs_ns_edgar_error_recorded(self):
+        """EDGAR must be gracefully skipped for Indian tickers with the right message."""
+        result = self._run_researcher("TCS.NS", _TCS_INFO, with_edgar=False)
+
+        errors = result["fetch_errors"]
+        assert any(
+            "Indian" in e or ".NS" in e or "EDGAR" in e for e in errors
+        ), f"Expected EDGAR-skip error for TCS.NS, got: {errors}"
+
+    def test_tcs_ns_has_price_and_fundamental_evidence(self):
+        """TCS.NS must have price and fundamental evidence despite no EDGAR."""
+        result = self._run_researcher("TCS.NS", _TCS_INFO, with_edgar=False)
+
+        pack = result["evidence_pack"]
+        types_present = {e.type for e in pack}
+        assert "price"       in types_present
+        assert "fundamental" in types_present
+
+    def test_evidence_ids_are_sequential(self):
+        """Evidence IDs must follow E1, E2, E3, … pattern."""
+        result = self._run_researcher("TCS.NS", _TCS_INFO, with_edgar=False)
+
+        pack = result["evidence_pack"]
+        for i, ev in enumerate(pack, start=1):
+            assert ev.id == f"E{i}", f"Expected E{i}, got {ev.id}"

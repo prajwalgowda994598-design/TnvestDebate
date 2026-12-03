@@ -39,7 +39,12 @@ INDIAN_SUFFIXES = (".NS", ".BO")
 
 
 def _user_agent() -> str:
-    ua = os.getenv("EDGAR_USER_AGENT", "InvestDebate/1.0 example@example.com")
+    # Honour both USER_AGENT (Phase 1 docs) and EDGAR_USER_AGENT (legacy)
+    ua = (
+        os.getenv("USER_AGENT")
+        or os.getenv("EDGAR_USER_AGENT")
+        or "InvestDebate/1.0 example@example.com"
+    )
     return ua
 
 

@@ -144,11 +144,16 @@ def run_retry(state: GraphState) -> dict:
 def run_confidence(state: GraphState) -> dict:
     """
     Compute heuristic confidence or mark run as failed if no verdict exists.
+
+    When the Judge failed (usually 429 rate-limit) but the Optimist/Skeptic
+    produced real debate content, synthesise a minimal HOLD verdict so the
+    UI can display the debate rather than a blank "ANALYZING" card.
     """
     timestamp = datetime.now(timezone.utc).isoformat()
     errors = list(state.fetch_errors)
 
     if state.verdict is None:
+        # Collect all failure reasons for the banner
         reasons = [
             f"{entry.agent}: {entry.output_summary}"
             for entry in state.trace
@@ -157,6 +162,51 @@ def run_confidence(state: GraphState) -> dict:
         if not reasons:
             reasons = ["No verdict was produced — all LLM agent calls failed."]
 
+        # ── Partial-verdict fallback ───────────────────────────────────────
+        # If we have debate content (Optimist claims exist), synthesise a
+        # minimal HOLD verdict so the debate is not silently discarded.
+        # This is clearly labelled "HOLD — insufficient data" and carries
+        # a very low confidence score.
+        from app.graph.state import JudgeVerdict, SubScores
+
+        has_bull = bool(state.bull_case and state.bull_case.claims)
+        has_bear = bool(state.bear_case and state.bear_case.claims)
+
+        if has_bull or has_bear:
+            bull_pts = list(state.bull_case.claims[:3]) if has_bull else []
+            bear_pts = list(state.bear_case.claims[:3]) if has_bear else []
+            fallback_verdict = JudgeVerdict(
+                verdict="HOLD",
+                reasoning=(
+                    "⚠ The Judge LLM was rate-limited and could not deliver a verdict. "
+                    "Debate arguments were collected but no independent verdict was rendered. "
+                    "This HOLD is a fallback, not a real recommendation."
+                ),
+                bull_points=bull_pts,
+                bear_points=bear_pts,
+                key_risks=["LLM rate limit prevented a definitive verdict.",
+                           "Rerun when API quota resets for a real analysis."],
+                sub_scores=SubScores(),
+            )
+            # Still mark run_failed so the UI shows the warning banner
+            trace_entry = AgentCall(
+                agent="Confidence",
+                timestamp=timestamp,
+                input_summary=f"retry_count={state.retry_count}",
+                output_summary=(
+                    "PARTIAL: Judge rate-limited — emitting fallback HOLD verdict. "
+                    "Confidence=0."
+                ),
+            )
+            return {
+                "verdict":             fallback_verdict,
+                "run_failed":          True,
+                "run_failure_reasons": reasons,
+                "fetch_errors":        errors,
+                "trace":               state.trace + [trace_entry],
+            }
+
+        # No debate content at all — genuine total failure
         trace_entry = AgentCall(
             agent="Confidence",
             timestamp=timestamp,
@@ -164,10 +214,10 @@ def run_confidence(state: GraphState) -> dict:
             output_summary="FAILED: no verdict — skipping confidence computation.",
         )
         return {
-            "run_failed": True,
+            "run_failed":          True,
             "run_failure_reasons": reasons,
-            "fetch_errors": errors,
-            "trace": state.trace + [trace_entry],
+            "fetch_errors":        errors,
+            "trace":               state.trace + [trace_entry],
         }
 
     fc_result = run_fact_check(state)
@@ -216,9 +266,14 @@ def run_confidence(state: GraphState) -> dict:
 # ── Conditional edge: gate routing ────────────────────────────────────────────
 
 def _gate_routing(state: GraphState) -> Literal["retry", "confidence"]:
-    has_failures = bool(state.fact_check_failures)
-    retries_left = state.retry_count < MAX_RETRIES
-    if has_failures and retries_left:
+    has_failures  = bool(state.fact_check_failures)
+    retries_left  = state.retry_count < MAX_RETRIES
+
+    # Do NOT retry if the Judge produced no verdict — this means the LLM is
+    # down (rate-limited / 429).  Retrying just wastes more API calls.
+    judge_failed = state.verdict is None
+
+    if has_failures and retries_left and not judge_failed:
         return "retry"
     return "confidence"
 
@@ -284,5 +339,57 @@ def build_graph() -> StateGraph:
     return graph.compile()
 
 
-# Module-level compiled graph singleton
-debate_graph = build_graph()
+# ── Phase 2 simple graph (no fact-check gate) ─────────────────────────────────
+#
+# Spec: "No fact-check gate yet — we'll add that in Phase 3."
+# Wires: Researcher → Analyst → Optimist → Skeptic →
+#         Optimist-Rebuttal → Skeptic-Rebuttal → Judge → END
+#
+# This is used by demo_phase2_simple.py and the Phase-2 unit tests that
+# verify trace ordering and evidence-citation behaviour without the gate.
+# The full debate_graph (with gate + confidence) is unaffected.
+
+def build_simple_graph() -> StateGraph:
+    """
+    Phase 2 workflow: debate pipeline without the fact-check gate or
+    confidence node.  Identical agent chain to build_graph() up to and
+    including Judge, then terminates immediately.
+
+    Node order reflected in the trace:
+      Researcher → FundamentalsAnalyst → NewsAnalyst → SentimentAnalyst
+      → ChartReader → Analyst → Optimist → Skeptic
+      → Optimist-Rebuttal → Skeptic-Rebuttal → Judge → END
+    """
+    graph = StateGraph(GraphState)
+
+    graph.add_node("researcher",           run_researcher)
+    graph.add_node("fundamentals_analyst", run_fundamentals_analyst)
+    graph.add_node("news_analyst",         run_news_analyst)
+    graph.add_node("sentiment_analyst",    run_sentiment_analyst)
+    graph.add_node("chart_reader",         run_chart_reader)
+    graph.add_node("analyst",             run_analyst)
+    graph.add_node("optimist",            run_optimist)
+    graph.add_node("skeptic",             run_skeptic)
+    graph.add_node("optimist_rebuttal",   run_optimist_rebuttal)
+    graph.add_node("skeptic_rebuttal",    run_skeptic_rebuttal)
+    graph.add_node("judge",               run_judge)
+
+    graph.set_entry_point("researcher")
+    graph.add_edge("researcher",           "fundamentals_analyst")
+    graph.add_edge("fundamentals_analyst", "news_analyst")
+    graph.add_edge("news_analyst",         "sentiment_analyst")
+    graph.add_edge("sentiment_analyst",    "chart_reader")
+    graph.add_edge("chart_reader",         "analyst")
+    graph.add_edge("analyst",             "optimist")
+    graph.add_edge("optimist",            "skeptic")
+    graph.add_edge("skeptic",             "optimist_rebuttal")
+    graph.add_edge("optimist_rebuttal",   "skeptic_rebuttal")
+    graph.add_edge("skeptic_rebuttal",    "judge")
+    graph.add_edge("judge",               END)
+
+    return graph.compile()
+
+
+# Module-level compiled graph singletons
+debate_graph = build_graph()          # full graph: gate + confidence (Phase 3+)
+simple_debate_graph = build_simple_graph()  # Phase 2: debate only, no gate

@@ -186,7 +186,11 @@ class GraphState(BaseModel):
     sentiment_brief: Optional[SentimentBrief] = None
     # Merged brief (consumed by Optimist/Skeptic/Judge)
     analyst_brief: Optional[AnalystBrief] = None
-    technicals: Optional[str] = None  # plain text summary from ChartReader
+    technicals: Optional[str] = None           # plain text summary from ChartReader
+    indicators_snapshot: dict = Field(default_factory=dict)
+    # ^ structured indicator values from ChartReader: sma_50, rsi_14, signal, etc.
+    sparkline_prices: list[float] = Field(default_factory=list)
+    # ^ last ≤50 daily closes for the frontend SVG sparkline
     bull_case: Optional[Argument] = None
     bear_case: Optional[Argument] = None
     verdict: Optional[JudgeVerdict] = None

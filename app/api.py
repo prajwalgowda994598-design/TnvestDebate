@@ -186,6 +186,11 @@ def _serialize_debate_update(update: dict) -> dict:
             payload[key] = val.model_dump(mode="json") if hasattr(val, "model_dump") else val
     if update.get("technicals") is not None:
         payload["technicals"] = update["technicals"]
+    # ChartReader structured output — emitted alongside the text summary
+    if update.get("indicators_snapshot"):
+        payload["indicators_snapshot"] = update["indicators_snapshot"]
+    if update.get("sparkline_prices"):
+        payload["sparkline_prices"] = update["sparkline_prices"]
     return payload
 
 
@@ -289,11 +294,20 @@ def _run_debate(
                 _enqueue(loop, run_id, "trace_entry", entry.model_dump())
 
         if final.run_failed:
-            # Honesty: do NOT emit verdict or confidence when the run failed.
-            # Emit a dedicated event so the UI can show a clear error state.
+            # Always emit the run_failed banner so the UI shows the error state.
             _enqueue(loop, run_id, "run_failed", {
                 "reasons": final.run_failure_reasons,
             })
+            # If a fallback verdict was synthesised (partial debate), still emit it
+            # so the UI can show debate arguments and the HOLD fallback card.
+            if final.verdict:
+                _enqueue(loop, run_id, "verdict", final.verdict.model_dump())
+                _enqueue(loop, run_id, "partial_debate", {
+                    "failed_agents": [
+                        e.agent for e in final.trace
+                        if e.output_summary.startswith("FAILED")
+                    ],
+                })
         else:
             if final.verdict:
                 _enqueue(loop, run_id, "verdict", final.verdict.model_dump())
@@ -459,33 +473,262 @@ async def stream(run_id: str) -> StreamingResponse:
     """
     SSE stream for a debate run.
     No auth required — the run_id is already a secret (UUID).
+
+    Two paths:
+    - Run still in progress: stream live events from the asyncio.Queue.
+    - Run already complete (queue evicted): replay the full final state as a
+      compressed burst of SSE events, then emit 'done'.  This handles the case
+      where a client connects after the debate has already finished.
     """
     with _run_lock:
-        if run_id not in _runs:
+        final_state = _runs.get(run_id, "ABSENT")
+
+    if final_state == "ABSENT":
+        # Not in memory at all — try SQLite for completed runs
+        row = None
+        try:
+            from app.auth import get_trace_by_id as _gtbi
+            # Anonymous replay: check without user filtering (run_id is secret)
+            import sqlite3
+            from app.auth import DB_PATH
+            with sqlite3.connect(DB_PATH) as _conn:
+                _row = _conn.execute(
+                    "SELECT state_json FROM traces WHERE id = ?", (run_id,)
+                ).fetchone()
+            if _row:
+                row = _row[0]
+        except Exception:
+            pass
+        if row is None:
+            raise HTTPException(status_code=404, detail="run_id not found")
+        # Replay from persisted state
+        try:
+            final_state = GraphState(**json.loads(row))
+        except Exception:
             raise HTTPException(status_code=404, detail="run_id not found")
 
     q = _sse_queues.get(run_id)
-    if q is None:
-        raise HTTPException(status_code=404, detail="No SSE queue for this run")
 
-    async def event_generator() -> AsyncGenerator[str, None]:
-        while True:
-            try:
-                msg = await asyncio.wait_for(q.get(), timeout=120.0)
+    # ── Live path: run in progress or queue still open ─────────────────────────
+    if q is not None and final_state is None:
+        # Still running — stream from queue
+        async def live_generator() -> AsyncGenerator[str, None]:
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=120.0)
+                    yield msg
+                    if '"done"' in msg:
+                        break
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+
+        return StreamingResponse(
+            live_generator(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    # ── Also live: run in progress, queue present, state not yet set ───────────
+    if q is not None and not isinstance(final_state, GraphState):
+        async def queue_generator() -> AsyncGenerator[str, None]:
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=120.0)
+                    yield msg
+                    if '"done"' in msg:
+                        break
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+
+        return StreamingResponse(
+            queue_generator(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    # ── Replay path: run already complete, no live queue ──────────────────────
+    # Build the full replay burst from the completed GraphState synchronously,
+    # then yield it all at once so the client sees the complete picture.
+    if isinstance(final_state, GraphState):
+        replay_msgs: list[str] = []
+
+        if final_state.evidence_pack:
+            replay_msgs.append(_sse("evidence", _serialize_evidence(final_state.evidence_pack)))
+
+        debate_payload = _serialize_debate_update({
+            "analyst_brief":      final_state.analyst_brief,
+            "technicals":         final_state.technicals,
+            "indicators_snapshot": final_state.indicators_snapshot,
+            "sparkline_prices":   final_state.sparkline_prices,
+            "bull_case":          final_state.bull_case,
+            "bear_case":          final_state.bear_case,
+        })
+        if debate_payload:
+            replay_msgs.append(_sse("debate_update", debate_payload))
+
+        for entry in final_state.trace:
+            replay_msgs.append(_sse("trace_entry", entry.model_dump(mode="json")))
+
+        if final_state.run_failed:
+            replay_msgs.append(_sse("run_failed", {"reasons": final_state.run_failure_reasons}))
+        else:
+            if final_state.verdict:
+                replay_msgs.append(_sse("verdict", final_state.verdict.model_dump()))
+            if final_state.confidence:
+                replay_msgs.append(_sse("confidence", final_state.confidence.model_dump()))
+            if final_state.failed_agents:
+                replay_msgs.append(_sse("partial_debate", {"failed_agents": final_state.failed_agents}))
+
+        if final_state.fetch_errors:
+            replay_msgs.append(_sse("error", final_state.fetch_errors))
+
+        replay_msgs.append(_sse("done", "done"))
+
+        async def replay_generator() -> AsyncGenerator[str, None]:
+            for msg in replay_msgs:
                 yield msg
-                if '"done"' in msg:
-                    break
-            except asyncio.TimeoutError:
-                yield ": keep-alive\n\n"
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
+        return StreamingResponse(
+            replay_generator(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    # Fallback: run is in-progress via queue
+    if q is not None:
+        async def fallback_live_gen() -> AsyncGenerator[str, None]:
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=120.0)
+                    yield msg
+                    if '"done"' in msg:
+                        break
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+
+        return StreamingResponse(
+            fallback_live_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    raise HTTPException(status_code=404, detail="run_id not found")
+
+
+# ── Phase 4 convenience endpoints ─────────────────────────────────────────────
+# These are thin projections of the data already in /trace/{run_id}.
+# They share the same auth + ownership model and the same in-memory + SQLite
+# lookup chain, returning specific slices of the completed state.
+
+
+def _load_state(run_id: str, user: dict) -> GraphState:
+    """
+    Shared helper: resolve run_id → GraphState for the calling user.
+
+    Raises HTTPException:
+      404 — run not found, not completed, or owned by another user
+      202 — run is still in progress
+    """
+    with _run_lock:
+        in_memory = _runs.get(run_id, "ABSENT")
+
+    if in_memory == "ABSENT":
+        row = get_trace_by_id(run_id, user["id"])
+        if row is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        try:
+            return GraphState(**json.loads(row["state_json"]))
+        except Exception:
+            raise HTTPException(status_code=404, detail="Run state could not be parsed")
+
+    if in_memory is None:
+        raise HTTPException(status_code=202, detail="Run is still in progress")
+
+    if get_trace_by_id(run_id, user["id"]) is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    return in_memory
+
+
+@app.get("/verdict/{run_id}")
+async def get_verdict(
+    run_id: str,
+    user: dict = Depends(current_user),
+) -> dict:
+    """
+    Return the verdict, confidence breakdown, and debate summary for a completed run.
+
+    Response fields:
+      run_id, ticker, verdict (BUY/HOLD/AVOID or null), confidence_breakdown,
+      bull_points, bear_points, key_risks, run_failed, run_failure_reasons.
+    Returns 202 if the run is still in progress.
+    Returns 404 if the run is not found or belongs to another user.
+    """
+    state = _load_state(run_id, user)
+
+    if state.verdict is None:
+        # Truly no verdict and no fallback — total failure
+        return {
+            "run_id":               run_id,
+            "ticker":               state.ticker,
+            "verdict":              None,
+            "confidence_breakdown": None,
+            "bull_points":          [],
+            "bear_points":          [],
+            "key_risks":            [],
+            "run_failed":           True,
+            "run_failure_reasons":  state.run_failure_reasons,
+        }
+
+    if state.run_failed:
+        # Partial run — fallback verdict exists (e.g. HOLD from rate-limited Judge)
+        return {
+            "run_id":               run_id,
+            "ticker":               state.ticker,
+            "verdict":              state.verdict.verdict,
+            "confidence_breakdown": None,
+            "bull_points":          state.verdict.bull_points,
+            "bear_points":          state.verdict.bear_points,
+            "key_risks":            state.verdict.key_risks,
+            "run_failed":           True,
+            "run_failure_reasons":  state.run_failure_reasons,
+        }
+
+    return {
+        "run_id":  run_id,
+        "ticker":  state.ticker,
+        "verdict": state.verdict.verdict,
+        "confidence_breakdown": (
+            state.confidence.model_dump() if state.confidence else None
+        ),
+        "bull_points":         state.verdict.bull_points,
+        "bear_points":         state.verdict.bear_points,
+        "key_risks":           state.verdict.key_risks,
+        "run_failed":          False,
+        "run_failure_reasons": [],
+    }
+
+
+@app.get("/evidence/{run_id}")
+async def get_evidence(
+    run_id: str,
+    user: dict = Depends(current_user),
+) -> dict:
+    """
+    Return the full evidence pack for a completed run.
+
+    Response: {run_id, ticker, evidence: [E1, E2, …], fetch_errors: […]}
+    Returns 202 if the run is still in progress.
+    Returns 404 if the run is not found or belongs to another user.
+    """
+    state = _load_state(run_id, user)
+
+    return {
+        "run_id":       run_id,
+        "ticker":       state.ticker,
+        "evidence":     _serialize_evidence(state.evidence_pack),
+        "fetch_errors": state.fetch_errors,
+    }
 
 
 @app.get("/market/today")

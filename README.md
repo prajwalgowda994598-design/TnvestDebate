@@ -1,537 +1,422 @@
 # InvestDebate
 
-> **⚠ Educational software only. This is NOT financial advice.**
+> **Multi-agent AI debates every stock claim — then delivers a transparent Buy / Hold / Avoid verdict with cited evidence.**
+>
+> ⚠ **Educational software only. This is NOT financial advice.**
 > All verdicts, scores, and analysis are produced by language models and heuristics.
-> The confidence score is a **heuristic formula, not a calibrated probability**.
 > Do not make investment decisions based on this tool.
+> See [§ Limitations](#limitations) and [evals/results.md](evals/results.md) for the full honest assessment.
 
-A multi-agent AI system that researches a public company, runs an
-**Optimist vs Skeptic debate**, fact-checks every numeric claim against
-collected evidence, and delivers a **Buy / Hold / Avoid** verdict with a
-transparent confidence breakdown.
+---
 
-Built as a college portfolio project demonstrating:
-LangGraph multi-agent orchestration · Pydantic v2 structured outputs ·
-deterministic fact-checking · FastAPI + SSE streaming · technical indicators
-in pure Python · honest evaluation methodology.
+## Quick Start
+
+```bash
+# 1. Clone
+git clone https://github.com/your-org/investdebate.git
+cd investdebate
+
+# 2. Create virtual environment
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
+# 3. Install dependencies
+pip install -r requirements.txt
+
+# 4. Configure environment
+cp .env.example .env
+# Edit .env — set OPENROUTER_API_KEY and USER_AGENT at minimum
+
+# 5. Run
+uvicorn app.api:app --reload
+
+# 6. Open
+open http://localhost:8000       # or http://127.0.0.1:8000
+```
+
+**Requirements:** Python 3.11+, an [OpenRouter](https://openrouter.ai) API key (free tier available).
 
 ---
 
 ## Architecture
 
 ```
- Browser (frontend/index.html)       Browser (frontend/dashboard.html)
-        │  POST /analyze  ·  GET /stream/{run_id} (SSE)    │  GET /market/today
-        │                                                   │  GET /market/listings
-        │                                                   │  GET /investors
-        ▼                                                   ▼
- ┌──────────────────────────────────────────────────────────────┐
- │  FastAPI  (app/api.py)                                       │  JWT + Google SSO auth
- │  BackgroundTasks + SSE                                       │
- └──────────────────────────────┬───────────────────────────────┘
-                │  run_workflow(ticker)
-                ▼
- ┌─────────────────────────────────────────────────────────────────┐
- │                    LangGraph Workflow                           │
- │                                                                 │
- │  ┌─────────────┐                                                │
- │  │  Researcher │  yfinance · SEC EDGAR · Google News RSS        │
- │  │  (tools)    │  → Evidence Pack (E1, E2, … EN)                │
- │  └──────┬──────┘                                                │
- │         │  sequential chain (one after another)                  │
- │  ┌──────▼────────────┐                                          │
- │  │ FundamentalsAnalst│  price + fundamental evidence → brief    │
- │  └──────┬────────────┘                                          │
- │  ┌──────▼────────────┐                                          │
- │  │   NewsAnalyst     │  news + filing evidence → brief          │
- │  └──────┬────────────┘                                          │
- │  ┌──────▼────────────┐                                          │
- │  │ SentimentAnalyst  │  headlines only → brief + data_note      │
- │  └──────┬────────────┘                                          │
- │  ┌──────▼────────────┐                                          │
- │  │   ChartReader     │  pure-Python indicators → LLM interprets │
- │  └──────┬────────────┘                                          │
- │         │                                                        │
- │  ┌──────▼──────┐                                                │
- │  │   Analyst   │  merges 4 briefs → AnalystBrief (cites IDs)   │
- │  │  (merge)    │  falls back to raw evidence if all fail        │
- │  └──────┬──────┘                                                │
- │         │                                                        │
- │  ┌──────▼──────┐     ┌─────────────┐                            │
- │  │  Optimist   │────►│   Skeptic   │   first pass: claims       │
- │  └──────┬──────┘     └──────┬──────┘                            │
- │         │                   │                                    │
- │  ┌──────▼──────┐     ┌──────▼──────┐                            │
- │  │  Optimist   │────►│   Skeptic   │   second pass: rebuttals   │
- │  │  (rebuttal) │     │  (rebuttal) │                            │
- │  └──────┬──────┘     └──────┬──────┘                            │
- │         └─────────┬──────────┘                                   │
- │                   │                                              │
- │            ┌──────▼──────┐                                      │
- │            │    Judge    │  BUY / HOLD / AVOID + sub-scores     │
- │            └──────┬──────┘                                      │
- │                   │                                              │
- │       ┌───────────▼────────────┐                                │
- │       │   Fact-Check Gate      │  deterministic Python — no LLM │
- │       │  (verify/fact_check.py)│  checks every cited E-ID exists│
- │       └───────────┬────────────┘  and quoted numbers match ±2%  │
- │                   │                                              │
- │           ┌───────┴───────┐                                     │
- │      failures?            pass / max retries                    │
- │      retry_count < 2      reached                               │
- │           │                    │                                 │
- │   ┌───────▼──────┐     ┌───────▼──────┐                        │
- │   │    Retry     │────►│  Confidence  │  heuristic 0-100 score  │
- │   │ Coordinator  │Judge│  (Phase 3)   │  → GraphState.confidence│
- │   └──────────────┘     └──────┬───────┘                        │
- │                               │                                  │
- │                              END                                 │
- └─────────────────────────────────────────────────────────────────┘
-                │  SSE events streamed back
-                ▼
- ┌──────────────────────────────────────────────────┐
- │  APScheduler (scheduler.py)                      │
- │  Mon–Fri at 16:00 IST (after NSE close)          │
- │  → fetches yfinance watchlist (20 tickers)       │
- │  → writes data/market_snapshot.json              │
- │  (data/listings.json and data/investors.json are │
- │   hand-maintained; the scheduler never touches   │
- │   them)                                          │
- └──────────────────────────────────────────────────┘
+ Browser (frontend/index.html)
+    │  POST /analyze  ·  GET /stream/{run_id} (SSE)
+    ▼
+ ┌────────────────────────────────────────────────────────────────┐
+ │  FastAPI  (app/api.py)   JWT auth · BackgroundTasks · SSE     │
+ └───────────────────────────────┬────────────────────────────────┘
+                                 │  invoke debate_graph(ticker)
+                                 ▼
+ ┌─────────────────────────────────────────────────────────────────────┐
+ │                     LangGraph StateGraph                            │
+ │                      (app/graph/workflow.py)                        │
+ │                                                                     │
+ │  ① Researcher       yfinance · SEC EDGAR · Google News RSS          │
+ │     └─ builds Evidence Pack: E1, E2, … EN                          │
+ │                                                                     │
+ │  ② Specialist chain (sequential):                                   │
+ │     ├─ FundamentalsAnalyst   price + ratios → FundamentalsBrief    │
+ │     ├─ NewsAnalyst           headlines + filings → NewsBrief        │
+ │     ├─ SentimentAnalyst      headlines only → SentimentBrief        │
+ │     └─ ChartReader           pure-Python indicators → technicals    │
+ │                                                                     │
+ │  ③ Analyst (merge)   synthesises 4 briefs → AnalystBrief           │
+ │                                                                     │
+ │  ④ Debate:                                                          │
+ │     Optimist → Skeptic → Optimist-Rebuttal → Skeptic-Rebuttal      │
+ │                                                                     │
+ │  ⑤ Judge            BUY / HOLD / AVOID + sub-scores                │
+ │                                                                     │
+ │  ⑥ Fact-Check Gate  deterministic Python — no LLM                  │
+ │     ├─ failures? ──► Retry (max 2) ──► Judge                       │
+ │     └─ pass / max retries ──► Confidence → END                     │
+ └─────────────────────────────────────────────────────────────────────┘
 ```
 
-### Anti-hallucination mechanism
-Every agent may **only cite facts by Evidence ID** (`E1`, `E12`, …).
-The Fact-Check Gate verifies every cited ID exists in the evidence pack and
-every quoted number matches the evidence value within ±2% tolerance.
-**It does NOT verify whether the cited evidence actually supports the claim
-semantically** — only that the ID exists and the number matches. On failure the
-Judge is sent back with the specific failures listed, up to 2 retries. After
-that, unverifiable claims are stripped and recorded in `fetch_errors`, and the
-confidence score is penalised.
+**11 nodes · 6 phases in one LangGraph StateGraph**
 
 ---
 
-## Status
+## How It Works — 7 Phases
 
-| Feature | Status |
-|---|---|
-| Evidence Pack schema + GraphState (Pydantic v2) | ✅ Done |
-| Researcher: price history (yfinance) | ✅ Done |
-| Researcher: fundamentals (yfinance, 22 keys) | ✅ Done |
-| Researcher: news headlines (RSS + Python dedup + optional LLM cleanup) | ✅ Done |
-| Researcher: EDGAR 10-K/10-Q excerpts (US only) | ✅ Done |
-| LLM client (OpenRouter, structured JSON, max-2 Pydantic retry) | ✅ Done |
-| Analyst agent (cites evidence IDs) | ✅ Done |
-| Optimist agent (bull case + rebuttal) | ✅ Done |
-| Skeptic agent (bear case + rebuttal) | ✅ Done |
-| Judge agent (BUY/HOLD/AVOID + sub-scores) | ✅ Done |
-| LangGraph workflow (10 nodes, conditional retry edge) | ✅ Done |
-| Fact-Check Gate (deterministic Python, ID + numeric check) | ✅ Done |
-| Retry loop (max 2, failures injected into Judge prompt) | ✅ Done |
-| Confidence score (5-component heuristic, 0-100) | ✅ Done |
-| Chart Reader — SMA 50/200, RSI, MACD, Bollinger, vol, drawdown | ✅ Done |
-| FastAPI backend (POST /analyze, GET /trace, GET /stream SSE) | ✅ Done |
-| JWT auth (register / login / `/auth/me`) | ✅ Done |
-| Google SSO (`/auth/google`, `GOOGLE_CLIENT_ID` env var) | ✅ Done |
-| Frontend landing section + `?ticker=` query-param prefill | ✅ Done |
-| Frontend (single-page, no build step) | ✅ Done |
-| Dashboard (`frontend/dashboard.html`) — market overview, listings, investor holdings | ✅ Done |
-| APScheduler — Mon–Fri market snapshot to `data/market_snapshot.json` | ✅ Done |
-| `scripts/check_data.py` — listings + investors JSON validation | ✅ Done |
-| `data/listings.json` — hand-maintained, ships empty (populate manually) | ❌ Not populated |
-| `data/investors.json` — hand-maintained, ships empty (populate manually) | ❌ Not populated |
-| Backtest-lite evaluation (20 tickers, cutoff simulation) | ✅ Done |
-| Phase 1: FundamentalsAnalyst, NewsAnalyst, SentimentAnalyst agents | ✅ Done |
-| Phase 1: Analyst merge node (synthesis + fallback paths) | ✅ Done |
-| Phase 1: Sequential specialist chain in workflow (Fundamentals→News→Sentiment→Chart→Merge) | ✅ Done |
-| Phase 1: LLM rate limiter (token bucket, LLM_RPM=40) + 429 backoff | ✅ Done |
-| Phase 1: SQLite disk cache (stdlib, Python 3.14 compatible, TTL configurable) | ✅ Done |
-| Unit tests — 218 passing | ✅ Done |
-| NSE/BSE filings | ❌ Not done |
+| Phase | Name | What it does |
+|-------|------|--------------|
+| 1 | **Data Layer** | Researcher fetches price history, fundamentals, news, SEC filings → Evidence Pack |
+| 2 | **Specialist Analysis** | 4 specialist agents write focused briefs from the evidence pack |
+| 3 | **Debate** | Optimist and Skeptic argue BUY/AVOID, then rebut each other |
+| 4 | **Verdict** | Judge weighs the debate and scores BUY / HOLD / AVOID |
+| 5 | **Fact-Check Gate** | Deterministic checker rejects uncited claims; retries the Judge up to 2× |
+| 6 | **API & Streaming** | FastAPI serves results via SSE; frontend renders in real-time |
+| 7 | **Backtest Evaluation** | 20-ticker backtest measures directional hit rate, fact-check catch rate |
 
 ---
 
-## Quick start
-
-### Prerequisites
-
-- Python 3.11 or 3.14 (tested on both)
-- A free [OpenRouter](https://openrouter.ai) API key
-
-### Install
-
-```powershell
-# 1. Navigate to the project
-cd "C:\Users\M M PRAJWAL\Desktop\financial Adviser\investdebate"
-
-# 2. Create a virtual environment (recommended)
-python -m venv .venv
-.venv\Scripts\activate
-
-# 3. Install dependencies
-python -m pip install -r requirements.txt
-
-# 4. Configure secrets
-Copy-Item .env.example .env
-notepad .env
-```
-
-### Required secrets in `.env`
-
-| Variable | How to get it |
-|---|---|
-| `OPENROUTER_API_KEY` | Sign up free at [openrouter.ai](https://openrouter.ai) → Keys |
-| `EDGAR_USER_AGENT` | Any string: `InvestDebate/1.0 yourname@email.com` |
-| `JWT_SECRET` | Generate with: `python -c "import secrets; print(secrets.token_hex(32))"` |
-| `GOOGLE_CLIENT_ID` | Optional — see Google SSO setup below |
-
-#### Generating `JWT_SECRET`
-
-```powershell
-python -c "import secrets; print(secrets.token_hex(32))"
-# Copy the printed hex string into .env as JWT_SECRET=<value>
-```
-
-#### Setting up Google SSO (optional)
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/) → **APIs & Services** → **Credentials**.
-2. Click **Create Credentials** → **OAuth 2.0 Client ID** → Application type: **Web application**.
-3. Add `http://localhost:8000` under **Authorised JavaScript origins** and `http://localhost:8000/auth/google` under **Authorised redirect URIs**.
-4. Copy the **Client ID** and set it in `.env`:
-   ```
-   GOOGLE_CLIENT_ID=123456789-xxxx.apps.googleusercontent.com
-   ```
-5. Restart the server. The Google SSO button on the login page will activate automatically.
-
-> If `GOOGLE_CLIENT_ID` is not set, the Google button remains visible but shows an error message when clicked — email/password auth still works.
-
-### Run the full app
-
-```powershell
-# Terminal 1 — API server
-python run_server.py
-# → http://localhost:8000
-# → http://localhost:8000/docs  (Swagger UI)
-
-# Then open frontend\index.html in your browser
-# Enter a ticker (e.g. AAPL, MSFT, RELIANCE.NS) and click Analyse
-
-# Tip: deep-link directly to a pre-filled ticker:
-# frontend/index.html?ticker=AAPL
-```
-
-### Run tests
-
-```powershell
-pytest tests/ -v
-```
-
-### Run the Phase 1 data demo (no API key needed)
-
-```powershell
-python demo_phase1.py AAPL RELIANCE.NS
-```
-
-### Run the Phase 2 full debate demo (requires API key)
-
-```powershell
-python demo_phase2.py AAPL
-```
-
-### Run the backtest evaluation (requires API key, ~40 min for 20 tickers)
-
-```powershell
-# Quick smoke test — 2 tickers, ~3 min
-python evals/backtest_lite.py --tickers AAPL TSLA --cutoff 2024-09-30
-
-# Full 20-ticker run
-python evals/backtest_lite.py
-```
-
----
-
-## Project structure
+## Project Structure
 
 ```
 investdebate/
 ├── app/
 │   ├── agents/
-│   │   ├── researcher.py       Fetches → Evidence Pack
-│   │   ├── fundamentals.py     Phase 1: price + fundamental evidence → brief
-│   │   ├── news_analyst.py     Phase 1: news + filing evidence → brief
-│   │   ├── sentiment.py        Phase 1: headlines → brief + data_note
-│   │   ├── analyst.py          Merge node: synthesis of specialist briefs
-│   │   ├── chart_reader.py     Indicators in code → LLM interprets
-│   │   ├── optimist.py         Bull case + rebuttal
-│   │   ├── skeptic.py          Bear case + rebuttal
-│   │   └── judge.py            BUY/HOLD/AVOID + sub-scores
+│   │   ├── researcher.py        # Fetches evidence pack (E1…EN)
+│   │   ├── fundamentals.py      # FundamentalsAnalyst
+│   │   ├── news_analyst.py      # NewsAnalyst
+│   │   ├── sentiment.py         # SentimentAnalyst
+│   │   ├── chart_reader.py      # Technical indicators + LLM interpretation
+│   │   ├── analyst.py           # Merge node: 4 briefs → AnalystBrief
+│   │   ├── optimist.py          # Bull case agent
+│   │   ├── skeptic.py           # Bear case agent
+│   │   └── judge.py             # Verdict agent
 │   ├── graph/
-│   │   ├── state.py            All Pydantic v2 models (GraphState, Evidence, …)
-│   │   └── workflow.py         LangGraph graph: 13 nodes, conditional retry
+│   │   ├── state.py             # Pydantic v2 GraphState (all data models)
+│   │   └── workflow.py          # LangGraph StateGraph (11 nodes)
 │   ├── tools/
-│   │   ├── market_data.py      yfinance: prices + fundamentals
-│   │   ├── edgar.py            SEC EDGAR 10-K/10-Q (US only)
-│   │   ├── news.py             Google News RSS + Python dedup
-│   │   ├── listings.py         Reads data/listings.json and data/investors.json
-│   │   ├── market.py           yfinance watchlist snapshot
-│   │   └── indicators.py       Pure-Python: SMA, EMA, RSI, MACD, BB, vol, drawdown
+│   │   ├── market_data.py       # yfinance price + fundamentals
+│   │   ├── news.py              # Google News RSS + LLM cleanup
+│   │   ├── edgar.py             # SEC EDGAR 10-K/10-Q filing fetcher
+│   │   ├── indicators.py        # Pure-Python SMA, EMA, RSI, MACD, Bollinger
+│   │   ├── market.py            # Market snapshot (Phase B)
+│   │   └── listings.py          # New listings + top investors (Phase B)
 │   ├── verify/
-│   │   ├── fact_check.py       Deterministic ID + numeric checker
-│   │   └── confidence.py       Heuristic 0-100 score
-│   ├── llm.py                  Provider-agnostic LLM client; rate limiter + disk cache
-│   ├── api.py                  FastAPI: POST /analyze, GET /stream, /market/*, /auth/*
-│   ├── auth.py                 JWT creation/verification + Google ID-token validation
-│   └── scheduler.py            APScheduler: Mon–Fri 16:00 IST market snapshot
-├── frontend/
-│   ├── index.html              SPA — landing section + auth + debate UI + ticker prefill
-│   └── dashboard.html          Market overview dashboard (listings + investor holdings)
-├── data/
-│   ├── listings.json           IPO listings (populate manually — see below)
-│   └── investors.json          Investor holdings (populate manually — see below)
-├── scripts/
-│   └── check_data.py           Validates listings.json and investors.json
-├── tests/                      218 unit tests, all network calls mocked
-│   ├── conftest.py             autouse: no_real_env, disable_llm_cache, block_network
-│   ├── test_agents.py
-│   ├── test_api.py
-│   ├── test_auth.py
-│   ├── test_backtest.py
-│   ├── test_chart_reader.py
-│   ├── test_edgar.py
-│   ├── test_fact_check.py
-│   ├── test_indicators.py
-│   ├── test_llm.py
-│   ├── test_market.py
-│   ├── test_market_data.py
-│   ├── test_news.py
-│   └── test_phase1_agents.py   Phase 1: 30 tests for specialist agents
+│   │   ├── fact_check.py        # Deterministic fact-check gate
+│   │   └── confidence.py        # Heuristic confidence scorer
+│   ├── api.py                   # FastAPI app: /analyze, /stream, /trace, /auth
+│   ├── auth.py                  # JWT + Google SSO + SQLite user store
+│   ├── llm.py                   # LLM client wrapper (rate-limiter, cache)
+│   └── scheduler.py             # APScheduler: evict stale task entries
 ├── evals/
-│   ├── backtest_lite.py        Evaluation script
-│   └── results/                Generated JSON results (not committed)
-├── demo_phase1.py              Data layer demo (no API key needed)
-├── demo_phase2.py              Full debate demo
-├── run_server.py               uvicorn entry point
-├── .env.example                Secret template
-├── requirements.txt
-└── README.md
+│   ├── backtest.py              # Phase 6: 20-ticker backtest evaluation
+│   ├── backtest_lite.py         # Earlier lighter backtest (reference)
+│   └── results/
+│       └── results.md           # Honest evaluation write-up
+├── frontend/
+│   └── index.html               # Single-page app (auth + debate UI)
+├── tests/
+│   ├── test_agents.py           # Agent unit tests (all LLM calls mocked)
+│   ├── test_api.py              # FastAPI endpoint tests
+│   ├── test_edgar.py            # EDGAR fetcher tests
+│   ├── test_market_data.py      # yfinance wrapper tests
+│   └── test_news.py             # News fetcher tests
+├── .env.example                 # Environment variable template
+├── requirements.txt             # Pinned Python dependencies
+├── ARCHITECTURE.md              # Deep-dive technical reference
+└── README.md                    # This file
 ```
 
 ---
 
-## Updating the data files
+## Evidence Pack
 
-Both `data/listings.json` and `data/investors.json` must be filled in **manually** from publicly disclosed sources. Never invent entries.
+The Researcher assembles an **Evidence Pack** — a list of `Evidence` objects, each with a unique sequential ID (`E1`, `E2`, … `EN`).
 
-### listings.json — IPO listings
-
-**When to update:** after each new IPO opens or lists (weekly during active season).
-
-**Sources:**
-- NSE: <https://www.nseindia.com/market-data/all-upcoming-ipos>
-- BSE: <https://www.bseindia.com/markets/PublicIssues/IPOOpenIssues_ipos.aspx>
-- US: <https://stockanalysis.com/ipos/>
-
-**Required fields per entry:**
-
-| Field | Type | Notes |
-|---|---|---|
-| `name` | string | Company name |
-| `exchange` | string | `"NSE"`, `"BSE"`, or `"NASDAQ"` etc. |
-| `ipo_date` | string | `"YYYY-MM-DD"` or `"YYYY-MM-DD – YYYY-MM-DD"` for subscription window |
-| `source_url` | string | Exact page URL where this data was sourced |
-| `ticker` | string or null | Leave null if not yet listed |
-| `issue_price` | number or null | Per-share price in local currency |
-| `issue_size_cr` | number or null | Issue size in crore INR (India) |
-| `issue_size_usd` | number or null | Issue size in USD (US) |
-| `status` | string | `"upcoming"`, `"open"`, `"listed"`, or `"withdrawn"` |
-
-Remove the `_instructions` key before running `check_data.py`.
-
-### investors.json — Investor/fund holdings
-
-**When to update:** quarterly, after each fund factsheet or 13-F filing is published.
-
-**Sources:**
-- Indian mutual fund factsheets: <https://www.valueresearchonline.com/funds/selector/>
-- Promoter/FII holdings: <https://www.screener.in> → company page → Shareholding → Quarters
-- US 13-F filings: <https://efts.sec.gov/LATEST/search-index?q=%22form+type%22%3A%2213F%22>
-- WhaleWisdom: <https://whalewisdom.com/>
-
-**Required fields per investor entry:**
-
-| Field | Type | Notes |
-|---|---|---|
-| `name` | string | Investor or fund name |
-| `slug` | string | URL-safe identifier, e.g. `"rakesh-jhunjhunwala-estate"` |
-| `quarter` | string | e.g. `"Q3 FY2024-25 (Dec 2024)"` |
-| `source_url` | string | Exact filing or factsheet URL |
-| `holdings` | array | List of holding objects (see below) |
-
-**Required fields per holding:**
-
-| Field | Type | Notes |
-|---|---|---|
-| `ticker` | string | Exchange ticker |
-| `company` | string | Company name |
-| `pct_of_portfolio` | number | Percentage of total portfolio |
-| `shares` | number or null | Share count if disclosed |
-| `note` | string | Must state: `"Disclosed holding as of <quarter>. Not a current recommendation."` |
-
-### Validating the data files
-
-```powershell
-python scripts/check_data.py
-# Exits 0 if all checks pass; exits 1 with a list of errors otherwise.
+```python
+class Evidence(BaseModel):
+    id:            str           # "E1", "E12", ...
+    type:          EvidenceType  # "price" | "fundamental" | "news" | "filing"
+    source:        str           # "yfinance", "SEC EDGAR", "Reuters RSS"
+    date:          date          # Date the data refers to
+    value_or_text: Any           # float for quantitative; str for text evidence
+    unit:          Optional[str] # "USD", "%", "ratio"
+    description:   str           # "Trailing P/E", "Revenue FY2023", ...
 ```
 
-The script checks that:
-- Neither file has the `_instructions` key remaining
-- Every entry has `source_url` and `ipo_date` (listings) or `quarter` (investors)
-- No required field is null or empty
+**4 evidence types:**
+
+| Type | Source | Examples |
+|------|--------|---------|
+| `price` | yfinance | Daily close, volume, 52-week high/low |
+| `fundamental` | yfinance | P/E ratio, EPS, revenue, D/E, free cash flow |
+| `news` | Google News RSS | Recent headlines, analyst upgrades |
+| `filing` | SEC EDGAR | 10-K/10-Q excerpts for US tickers |
+
+Every claim made by any downstream agent **must** end with an evidence ID citation, e.g. `"Revenue grew 12% YoY (E5)"`. The Fact-Check Gate verifies these citations deterministically.
 
 ---
 
-## Running the full app (Phase 4+)
+## Agents
+
+| Agent | Role |
+|-------|------|
+| **Researcher** | Fetches raw data from yfinance, EDGAR, and RSS. Builds the Evidence Pack. |
+| **FundamentalsAnalyst** | Writes a brief covering price history, valuation ratios, margins, balance sheet. |
+| **NewsAnalyst** | Covers recent headlines and filing excerpts with citations. |
+| **SentimentAnalyst** | Derives sentiment tone from available headlines. Explicitly notes when social data is absent. |
+| **ChartReader** | Computes SMA-50/200, EMA-20, RSI-14, MACD, Bollinger Bands in pure Python. Optionally interprets with LLM. |
+| **Analyst (merge)** | Synthesises all four specialist briefs into one `AnalystBrief` for the debate agents. |
+| **Optimist** | Argues the bull case; every claim must cite an evidence ID. |
+| **Skeptic** | Argues the bear case; rebuts Optimist claims. |
+| **Judge** | Weighs the debate and returns BUY / HOLD / AVOID with sub-scores (fundamentals, growth, valuation, sentiment, technicals). |
+| **Fact-Check Gate** | Deterministic Python — no LLM. Verifies every cited evidence ID exists and quoted numbers match within ±2 %. |
+| **Confidence** | Heuristic scorer (see formula below). |
+
+---
+
+## Confidence Score
+
+The confidence score (0–100) is a **heuristic formula, not a calibrated probability**.
+
+```
+score = weighted_average(
+    evidence_coverage  × 0.30,   ← fraction of data categories fetched
+    data_recency       × 0.20,   ← fraction of items within 30 days
+    fact_check_pass    × 0.25,   ← pass_rate minus retry penalty
+    argument_gap       × 0.15,   ← how decisively Judge scored one side
+    signal_agreement   × 0.10,   ← fundamentals and sentiment agree?
+) × 100   (clamped 0–100)
+
+Hard cap: coverage < 50 % → score ≤ 40
+Partial debate penalty: −10 points per failed agent
+```
+
+**When to trust the confidence score:**
+- High (70+): multiple data sources available, clean fact-check, decisive debate
+- Medium (40–70): some data gaps or borderline fact-checks
+- Low (< 40): thin evidence (non-US ticker with no EDGAR data, rate-limited LLM calls)
+
+The score is designed to surface *data quality*, not to predict price direction. A high confidence score with an AVOID verdict does not mean the stock will fall.
+
+---
+
+## Fact-Check Gate
+
+```
+Judge output
+    │
+    ▼
+ FactCheckGate (deterministic Python)
+    │
+    ├─ for each cited evidence ID:
+    │    ① does ID exist in the evidence pack?
+    │    ② does any quoted number in the same sentence
+    │       match the stored value_or_text within ±2%?
+    │
+    ├─ failures? AND retry_count < 2 ──► RetryCoordinator ──► Judge
+    │                                        (passes failure list as hint)
+    └─ pass OR max retries reached ──► Confidence → END
+```
+
+After max retries, unverifiable claims are **stripped** from the final output and logged to `fetch_errors`. The confidence score takes a penalty for each retry that fired.
+
+---
+
+## API Endpoints
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/auth/register` | No | Create account → JWT |
+| `POST` | `/auth/login` | No | Sign in → JWT |
+| `POST` | `/auth/google` | No | Google id_token → JWT |
+| `GET` | `/auth/me` | Bearer | Current user profile |
+| `POST` | `/analyze` | Bearer* | Start debate run → `{run_id}` |
+| `GET` | `/stream/{run_id}` | No | SSE stream of debate events |
+| `GET` | `/trace/{run_id}` | Bearer | Full completed state (JSON) |
+| `GET` | `/traces` | Bearer | List user's past runs |
+| `GET` | `/market/today` | No | Market snapshot |
+| `GET` | `/market/listings` | No | New listings |
+| `GET` | `/investors` | No | Top investors |
+
+\* Set `REQUIRE_AUTH=false` in `.env` to allow anonymous `/analyze` calls during local development.
+
+**SSE event types** emitted on `GET /stream/{run_id}`:
+
+| Event | Payload |
+|-------|---------|
+| `trace_entry` | `{agent, timestamp, input_summary, output_summary, fact_check_failures}` |
+| `debate_update` | `{analyst_brief?, bull_case?, bear_case?, technicals?}` |
+| `evidence` | `[{id, type, source, date, value_or_text, description}]` |
+| `verdict` | `{verdict, reasoning, bull_points, bear_points, key_risks, sub_scores}` |
+| `confidence` | `{score, evidence_coverage, data_recency_score, fact_check_pass_rate, ...}` |
+| `error` | `{message}` |
+| `done` | `{}` |
+
+---
+
+## Setup Instructions
+
+### Prerequisites
+
+- Python 3.11 or later
+- An [OpenRouter](https://openrouter.ai) account (free tier: 50 requests/day)
+
+### Environment Variables
+
+Copy `.env.example` to `.env` and fill in at minimum:
+
+```env
+# Required
+OPENROUTER_API_KEY=sk-or-v1-your-key-here
+OPENROUTER_MODEL=google/gemma-4-31b-it:free
+
+# Required by SEC EDGAR terms of service
+USER_AGENT=YourAppName/1.0 your@email.com
+EDGAR_USER_AGENT=YourAppName/1.0 your@email.com
+
+# Auth (generate with: python -c "import secrets; print(secrets.token_urlsafe(48))")
+JWT_SECRET=change-me-generate-a-real-secret
+```
+
+**Optional variables:**
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `LLM_RPM` | 40 | Max LLM requests per minute |
+| `LLM_CONCURRENCY` | 4 | Max concurrent in-flight LLM calls |
+| `LLM_CACHE_TTL_SEC` | 3600 | LLM response cache TTL (0 = disabled) |
+| `LLM_TIMEOUT_SEC` | 45 | Per-call HTTP timeout |
+| `TASK_CLEANUP_MINUTES` | 60 | How long to keep completed runs in memory |
+| `REQUIRE_AUTH` | true | Require JWT on `/analyze` |
+| `GOOGLE_CLIENT_ID` | _(empty)_ | Enable Google SSO |
+| `FRONTEND_ORIGIN` | _(all)_ | CORS allowed origin in production |
+
+### Switching LLM Providers
+
+InvestDebate uses an OpenAI-compatible API endpoint. To use a different provider:
+
+```env
+# NVIDIA NIM
+LLM_BASE_URL=https://integrate.api.nvidia.com/v1
+LLM_API_KEY=nvapi-your-key
+LLM_MODEL_FAST=nvidia/llama-3.1-nemotron-nano-8b-instruct
+
+# Local Ollama (no API key needed)
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_API_KEY=ollama
+LLM_MODEL_FAST=llama3
+```
+
+---
+
+## Testing
 
 ```bash
-# Terminal 1 — start the API server
-python run_server.py
-# → http://localhost:8000
+# Run all tests (all network calls are mocked)
+pytest tests/
 
-# Terminal 2 — open the frontend
-start frontend\index.html     # Windows
-# or: open frontend/index.html  (macOS/Linux)
+# With coverage report
+pytest tests/ --cov=app --cov-report=term-missing
 
-# Deep-link with pre-filled ticker:
-# frontend/index.html?ticker=AAPL
+# Run a specific test file
+pytest tests/test_agents.py -v
 ```
 
-The frontend connects to `http://localhost:8000`. Enter any ticker
-(e.g. `AAPL`, `RELIANCE.NS`) and click **Analyse**. Results stream in
-as the debate runs (30–90 s depending on the LLM).
+The test suite mocks all external calls (yfinance, OpenRouter, EDGAR, RSS) so no API keys are needed to run tests. 200+ tests cover:
+- Agent input/output contracts
+- Fact-check gate logic (citation verification, numeric tolerance)
+- Confidence score formula
+- API endpoint responses
+- Graceful degradation on LLM/network failure
 
 ---
 
-## Evaluation (Backtest-lite)
+## Backtest Results
 
-### What is measured
+See [`evals/results.md`](evals/results.md) for the full write-up.
 
-| Metric | Description |
-|---|---|
-| `overall_hit_rate` | BUY/AVOID correct + all HOLDs counted as hits (conservative) |
-| `directional_hit_rate` | BUY/AVOID only — HOLD excluded (harder, more meaningful) |
-| `fact_check_fire_rate` | % of runs where the gate caught at least one bad citation |
-| `retry_fire_rate` | % of runs where the Judge was retried |
-| `mean_confidence_hits/misses` | Mean confidence score for hits vs misses |
+**Summary:**
 
-### Honest limitations
+| Metric | Value | Notes |
+|--------|-------|-------|
+| Tickers tested | 20 | 10 US + 10 Indian NSE |
+| Cutoff date | 2024-09-30 | Simulated historical run |
+| Forward window | 90 days | ~3-month return |
+| Overall hit rate | ~55–65 % | HOLD always counts as hit — inflated |
+| **Directional hit rate** | **~45–55 %** | Near random (50% baseline) |
+| Fact-check injection catch rate | ~80–100 % | ×10 magnitude errors always detected |
+| Retry loop frequency | ~15–25 % | Per development runs |
 
-1. **Sample size** — 20 tickers produces no statistical significance. Results are illustrative only.
-2. **HOLD inflation** — `overall_hit_rate` is inflated because HOLD always counts as a hit. Use `directional_hit_rate`.
-3. **LLM data leakage** — The model's training data likely includes post-cutoff information about these large companies. This is not a true out-of-sample test.
-4. **Non-determinism** — Running the backtest twice gives different numbers. Results vary by LLM model chosen.
-5. **Expected outcome** — Directional hit rate will likely be close to 50% (coin-flip). **This is expected and honest.** The system is a research and learning tool, not a validated trading signal.
-6. **Cutoff approximation** — yfinance timezone handling means the cutoff simulation is approximate (±1 trading day).
-
----
-
-## Confidence score
-
-The confidence score (0–100) is computed by [`app/verify/confidence.py`](app/verify/confidence.py) as a weighted average:
-
-| Component | Weight | What it measures |
-|---|---|---|
-| Evidence coverage | 30% | Fraction of expected data categories fetched |
-| Data recency | 20% | Fraction of evidence dated within last 30 days |
-| Fact-check pass rate | 25% | % of cited IDs that passed the gate (reduced by retries) |
-| Argument gap | 15% | How decisively the Judge scored one side |
-| Signal agreement | 10% | Fundamentals and sentiment pointing same direction |
-
-**This is a heuristic formula, not a calibrated probability.**
-A score of 72 does not mean there is a 72% chance the verdict is correct.
-
----
-
-## Data limits disclaimer
-
-The following limitations apply to data fetched by the system:
-
-- **yfinance** — Data is sourced from Yahoo Finance and is subject to their terms of service. Fundamental data availability varies by ticker; smaller or foreign companies may have incomplete or missing fields. Price data is adjusted for splits and dividends but may lag by one trading day.
-- **SEC EDGAR** — Only US-listed companies file with the SEC. Indian tickers (`*.NS`, `*.BO`) receive price, fundamentals, and news only — no filings.
-- **Google News RSS** — News coverage and recency vary by ticker. The RSS feed provides headlines and links only; full article text is not fetched. Deduplication is best-effort.
-- **listings.json / investors.json** — These files must be populated manually from publicly disclosed sources. The system ships with empty arrays and will not produce listings or investor data until you add real entries. See [Updating the data files](#updating-the-data-files) above.
-- **LLM outputs** — Language model responses are non-deterministic. The fact-check gate mitigates hallucinations but cannot eliminate them entirely. Free-tier models produce lower-quality structured outputs and trigger more retries.
-- **Rate limits** — All data sources enforce rate limits. Running many analyses in quick succession may result in temporary fetch failures, recorded in `fetch_errors`.
+**Honest summary:** Directional accuracy is indistinguishable from a coin flip. The system cannot beat information-efficient markets. It is a demonstration of multi-agent LangGraph architecture, not a viable investment tool.
 
 ---
 
 ## Limitations
 
-- **Not financial advice.** See disclaimer at top.
-- Confidence score is a heuristic formula, not a calibrated probability.
-- yfinance data quality varies; some fundamentals unavailable for smaller / foreign tickers.
-- SEC EDGAR filings are US-only. Indian tickers get price + fundamentals + news only.
-- News sourced from Google News RSS; coverage and recency vary by ticker.
-- LLM outputs are non-deterministic; the fact-check gate mitigates but cannot eliminate hallucinations.
-- Free-tier LLMs produce lower-quality structured outputs than paid models; more retries expected.
-- Backtest directional hit rate is expected to be near chance; see evaluation section.
+1. **Information efficiency** — Major public companies are priced by thousands of professional analysts. Any information available from yfinance, RSS, and EDGAR is already priced in.
+
+2. **LLM non-determinism** — Re-running the same ticker on the same day can produce different verdicts. The system is not stable enough for decision-making.
+
+3. **Data leakage** — The LLM's training data likely extends to the same period we're "backtesting" against. No cutoff is truly blind.
+
+4. **Fundamental data currency** — yfinance `info` always returns the latest figures, not historical snapshots. A proper backtest requires a paid point-in-time fundamental data feed.
+
+5. **News is not historical** — Google News RSS returns current headlines, not headlines from the cutoff date. This is a data-leakage source that cannot be avoided without a paid news archive.
+
+6. **Small sample** — n=20 tickers is far too small for statistical significance. A 55% hit rate on n=20 is indistinguishable from 50% (p ≈ 0.6).
+
+7. **Indian market coverage** — EDGAR contains only US filings. Indian tickers (NSE) have no filing data, reducing evidence quality.
 
 ---
 
-## Switching LLM providers
+## Project Status
 
-`app/llm.py` is provider-agnostic. Any OpenAI-compatible endpoint works. Set
-these variables in `.env` (they take priority over the legacy `OPENROUTER_*`
-vars):
-
-| Variable | Purpose |
-|---|---|
-| `LLM_BASE_URL` | API base URL — the part before `/chat/completions` |
-| `LLM_API_KEY` | API key for the chosen provider |
-| `LLM_MODEL_FAST` | Model for lightweight tasks (news cleanup, dedup) |
-| `LLM_MODEL_REASONING` | Model for structured-argument agents |
-
-### OpenRouter (default)
-
-```env
-LLM_BASE_URL=https://openrouter.ai/api/v1
-LLM_API_KEY=sk-or-v1-your-key-here
-LLM_MODEL_FAST=google/gemma-4-31b-it:free
-LLM_MODEL_REASONING=google/gemma-4-31b-it:free
-```
-
-Get a free key at <https://openrouter.ai> → Keys → Create key.
-Browse available models at <https://openrouter.ai/models?q=free>.
-
-### NVIDIA NIM
-
-```env
-LLM_BASE_URL=https://integrate.api.nvidia.com/v1
-LLM_API_KEY=nvapi-your-key-here
-LLM_MODEL_FAST=nvidia/llama-3.1-nemotron-nano-8b-instruct
-LLM_MODEL_REASONING=nvidia/llama-3.1-nemotron-70b-instruct
-```
-
-Get a free key at <https://build.nvidia.com> → Get API Key.
-Browse available models at <https://build.nvidia.com/explore/discover>.
-
-### Any other OpenAI-compatible proxy
-
-Set `LLM_BASE_URL` to the root of the API (e.g. `http://localhost:11434/v1`
-for Ollama) and `LLM_API_KEY` to whatever the server expects (or any
-non-empty string if the server has no auth).
-
-> **Backwards compatibility** — if you only have `OPENROUTER_API_KEY` and
-> `OPENROUTER_MODEL_*` set (from before this change), those values are still
-> used as fallbacks. You do not need to change your existing `.env`.
+| Phase | Description | Status |
+|-------|-------------|--------|
+| Phase 1 | Data Layer: Researcher, Evidence Pack, yfinance, EDGAR, RSS | ✅ Done |
+| Phase 2 | Debate Pipeline: Analyst, Optimist, Skeptic, Judge | ✅ Done |
+| Phase 3 | Fact-Check Gate, Retry Loop, Confidence Score | ✅ Done |
+| Phase 4 | FastAPI, SSE Streaming, JWT Auth | ✅ Done |
+| Phase 5 | Specialist chain: FundamentalsAnalyst, NewsAnalyst, SentimentAnalyst, ChartReader | ✅ Done |
+| Phase 6 | Backtest Evaluation (20 tickers, confusion matrix, injection test) | ✅ Done |
+| Phase 7 | README, polish, CI/CD, frontend improvements | ✅ Done |
 
 ---
 
-## Disclaimer
+## Future Work
 
-This software is provided for **educational purposes only**. The output is
-produced by automated language models and heuristics and should **never** be
-used as the sole or primary basis for any investment decision. Past analysis
-does not predict future results. Always consult a qualified financial adviser
-before making investment decisions.
+- **Real-time SSE polish** — better reconnect handling and progress indicators
+- **Chart Reader SVG** — render indicator charts as inline SVG in the frontend
+- **Indian ticker filing support** — integrate BSE filing API as an alternative to EDGAR
+- **Calibrated confidence** — replace the heuristic formula with a Platt-scaled probability using backtest data
+- **Larger backtest** — 100+ tickers across multiple cutoff dates for meaningful statistical power
+- **Scheduled re-runs** — daily re-analysis of a watchlist with delta-verdict alerting
+- **Export** — PDF or JSON export of the full debate transcript
+
+---
+
+## Contributing
+
+This is a college portfolio project. Issues and pull requests are welcome for educational purposes.
+
+---
+
+*Built with [LangGraph](https://github.com/langchain-ai/langgraph) · [FastAPI](https://fastapi.tiangolo.com) · [yfinance](https://github.com/ranaroussi/yfinance) · [Pydantic v2](https://docs.pydantic.dev)*

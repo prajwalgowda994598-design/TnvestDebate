@@ -574,3 +574,229 @@ class TestTickerFailFast:
 
         assert resp.status_code == 200
         assert captured.get("ticker") == "RELIANCE.NS"
+
+
+# ── Phase 4: GET /verdict/{run_id} and GET /evidence/{run_id} ─────────────────
+
+class TestGetVerdict:
+    """
+    Tests for the GET /verdict/{run_id} endpoint added in Phase 4.
+    All debate graph execution is mocked — no real LLM or network calls.
+    """
+
+    def _insert_trace(self, client, uid, run_id, state) -> None:
+        """Helper: persist a completed state to the traces table."""
+        import sqlite3, datetime
+        import app.auth as auth_mod
+        state_json = state.model_dump_json()
+        with sqlite3.connect(auth_mod.DB_PATH) as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO traces
+                   (id, user_id, ticker, verdict, state_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (run_id, uid, state.ticker,
+                 state.verdict.verdict if state.verdict else None,
+                 state_json,
+                 datetime.datetime.now(datetime.timezone.utc).isoformat()),
+            )
+            conn.commit()
+
+    def _register(self, client, email="verdict@test.com"):
+        import datetime
+        import jwt as pyjwt, app.auth as auth_mod
+        client.post("/auth/register",
+                    json={"email": email, "name": "V", "password": "verdpass1"})
+        resp = client.post("/auth/login",
+                           json={"email": email, "password": "verdpass1"})
+        token = resp.json()["access_token"]
+        uid = pyjwt.decode(token, auth_mod.SECRET_KEY, algorithms=["HS256"])["id"]
+        return {"Authorization": f"Bearer {token}"}, uid
+
+    def test_returns_401_without_token(self, client):
+        resp = client.get("/verdict/any-run-id")
+        assert resp.status_code == 401
+
+    def test_returns_404_for_unknown_run(self, client):
+        headers, _ = self._register(client, "v404@test.com")
+        resp = client.get("/verdict/nonexistent-run", headers=headers)
+        assert resp.status_code == 404
+
+    def test_returns_verdict_for_completed_run(self, client):
+        import datetime, app.api as api_module
+        headers, uid = self._register(client, "vdone@test.com")
+        final = _mock_final_state(ticker="AAPL", run_id="verdict-done-1")
+        api_module._runs["verdict-done-1"] = final
+        self._insert_trace(client, uid, "verdict-done-1", final)
+
+        resp = client.get("/verdict/verdict-done-1", headers=headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["verdict"] == "HOLD"
+        assert data["run_failed"] is False
+        assert isinstance(data["bull_points"], list)
+        assert isinstance(data["bear_points"], list)
+        assert isinstance(data["key_risks"], list)
+        assert data["confidence_breakdown"] is not None
+        assert 0 <= data["confidence_breakdown"]["score"] <= 100
+        api_module._runs.pop("verdict-done-1", None)
+
+    def test_returns_run_failed_true_when_no_verdict(self, client):
+        """run_failed=True state → verdict endpoint returns run_failed=True, verdict=null."""
+        import datetime, app.api as api_module
+        from app.graph.state import AgentCall
+        headers, uid = self._register(client, "vfail@test.com")
+
+        failed_state = GraphState(
+            ticker="FAIL", run_id="verdict-fail-1",
+            evidence_pack=[], verdict=None, confidence=None,
+            run_failed=True,
+            run_failure_reasons=["Judge: LLM call failed: 503"],
+            trace=[AgentCall(
+                agent="Judge",
+                timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                input_summary="ticker=FAIL",
+                output_summary="FAILED: LLM call failed: 503",
+            )],
+        )
+        api_module._runs["verdict-fail-1"] = failed_state
+        self._insert_trace(client, uid, "verdict-fail-1", failed_state)
+
+        resp = client.get("/verdict/verdict-fail-1", headers=headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["run_failed"] is True
+        assert data["verdict"] is None
+        assert data["confidence_breakdown"] is None
+        assert len(data["run_failure_reasons"]) >= 1
+        api_module._runs.pop("verdict-fail-1", None)
+
+    def test_returns_202_while_running(self, client):
+        import app.api as api_module, app.auth as auth_mod
+        import sqlite3, datetime
+        headers, uid = self._register(client, "vrunning@test.com")
+
+        fake_id = "verdict-running-1"
+        api_module._runs[fake_id] = None  # None = still running
+        # Insert placeholder trace so ownership check passes
+        with sqlite3.connect(auth_mod.DB_PATH) as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO traces
+                   (id, user_id, ticker, verdict, state_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (fake_id, uid, "TEST", None,
+                 json.dumps({"ticker": "TEST", "run_id": fake_id,
+                             "trace": [], "fetch_errors": []}),
+                 datetime.datetime.now(datetime.timezone.utc).isoformat()),
+            )
+            conn.commit()
+
+        resp = client.get(f"/verdict/{fake_id}", headers=headers)
+        assert resp.status_code == 202
+        api_module._runs.pop(fake_id, None)
+
+
+class TestGetEvidence:
+    """
+    Tests for the GET /evidence/{run_id} endpoint added in Phase 4.
+    """
+
+    def _insert_trace(self, client, uid, run_id, state) -> None:
+        import sqlite3, datetime
+        import app.auth as auth_mod
+        state_json = state.model_dump_json()
+        with sqlite3.connect(auth_mod.DB_PATH) as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO traces
+                   (id, user_id, ticker, verdict, state_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (run_id, uid, state.ticker,
+                 state.verdict.verdict if state.verdict else None,
+                 state_json,
+                 datetime.datetime.now(datetime.timezone.utc).isoformat()),
+            )
+            conn.commit()
+
+    def _register(self, client, email="evidence@test.com"):
+        import jwt as pyjwt, app.auth as auth_mod
+        client.post("/auth/register",
+                    json={"email": email, "name": "E", "password": "evdpass12"})
+        resp = client.post("/auth/login",
+                           json={"email": email, "password": "evdpass12"})
+        token = resp.json()["access_token"]
+        uid = pyjwt.decode(token, auth_mod.SECRET_KEY, algorithms=["HS256"])["id"]
+        return {"Authorization": f"Bearer {token}"}, uid
+
+    def test_returns_401_without_token(self, client):
+        resp = client.get("/evidence/any-run-id")
+        assert resp.status_code == 401
+
+    def test_returns_404_for_unknown_run(self, client):
+        headers, _ = self._register(client, "ev404@test.com")
+        resp = client.get("/evidence/nonexistent-run", headers=headers)
+        assert resp.status_code == 404
+
+    def test_returns_evidence_pack_for_completed_run(self, client):
+        import app.api as api_module
+        headers, uid = self._register(client, "evdone@test.com")
+        final = _mock_final_state(ticker="TCS.NS", run_id="evidence-done-1")
+        api_module._runs["evidence-done-1"] = final
+        self._insert_trace(client, uid, "evidence-done-1", final)
+
+        resp = client.get("/evidence/evidence-done-1", headers=headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["run_id"] == "evidence-done-1"
+        assert data["ticker"] == "TCS.NS"
+        assert isinstance(data["evidence"], list)
+        assert len(data["evidence"]) >= 1
+        # Each item must have the core Evidence fields
+        item = data["evidence"][0]
+        assert "id" in item
+        assert "type" in item
+        assert "source" in item
+        assert "value_or_text" in item
+        assert isinstance(data["fetch_errors"], list)
+        api_module._runs.pop("evidence-done-1", None)
+
+    def test_evidence_ids_are_sequential(self, client):
+        """Evidence IDs in the response must follow E1, E2, ... format."""
+        import app.api as api_module
+        from datetime import date as _date
+        headers, uid = self._register(client, "evids@test.com")
+
+        # Build a state with 3 evidence items
+        pack = [
+            Evidence(id=f"E{i}", type="fundamental", source="yf",
+                     date=_date.today(), value_or_text=float(i * 10),
+                     description=f"Item {i}")
+            for i in range(1, 4)
+        ]
+        from app.graph.state import AgentCall
+        import datetime
+        state = GraphState(
+            ticker="MSFT", run_id="evidence-ids-1",
+            evidence_pack=pack, verdict=None,
+            trace=[], fetch_errors=[],
+        )
+        api_module._runs["evidence-ids-1"] = state
+        self._insert_trace(client, uid, "evidence-ids-1", state)
+
+        resp = client.get("/evidence/evidence-ids-1", headers=headers)
+        assert resp.status_code == 200
+        ids = [e["id"] for e in resp.json()["evidence"]]
+        assert ids == ["E1", "E2", "E3"]
+        api_module._runs.pop("evidence-ids-1", None)
+
+    def test_fetch_errors_included_in_response(self, client):
+        """fetch_errors from the run must appear in the evidence response."""
+        import app.api as api_module
+        headers, uid = self._register(client, "everr@test.com")
+        final = _mock_final_state(ticker="AAPL", run_id="evidence-err-1")
+        api_module._runs["evidence-err-1"] = final
+        self._insert_trace(client, uid, "evidence-err-1", final)
+
+        resp = client.get("/evidence/evidence-err-1", headers=headers)
+        assert resp.status_code == 200
+        # _mock_final_state includes fetch_errors=["EDGAR timeout"]
+        assert "EDGAR timeout" in resp.json()["fetch_errors"]
+        api_module._runs.pop("evidence-err-1", None)
