@@ -1,0 +1,866 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "InvestDebate API",
+    "description": "Multi-agent investment debate system. Educational software only \u2014 NOT financial advice.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/auth/register": {
+      "post": {
+        "tags": [
+          "auth",
+          "auth"
+        ],
+        "summary": "Register a new account",
+        "description": "Create a new email/password account and return a signed JWT. Password must be at least 8 characters. Returns 409 if the email is already registered.",
+        "operationId": "register_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "auth",
+          "auth"
+        ],
+        "summary": "Sign in with email and password",
+        "description": "Verify credentials and return a signed JWT. Returns 401 on invalid email or password.",
+        "operationId": "login_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/google": {
+      "post": {
+        "tags": [
+          "auth",
+          "auth"
+        ],
+        "summary": "Sign in with Google",
+        "description": "Verify a Google Identity Services `id_token` and issue our own JWT. Requires `GOOGLE_CLIENT_ID` to be set in `.env`; returns 501 otherwise. Creates a new user account automatically on first sign-in.",
+        "operationId": "google_sso_auth_google_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "auth",
+          "auth"
+        ],
+        "summary": "Get current user profile",
+        "description": "Return `{id, email, name}` for the authenticated user. Requires a valid Bearer JWT.",
+        "operationId": "me_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Me Auth Me Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/config": {
+      "get": {
+        "tags": [
+          "auth",
+          "auth"
+        ],
+        "summary": "Public auth configuration",
+        "description": "Return public auth config consumed by the SPA. Currently exposes `google_client_id` (empty string when Google SSO is not configured). No authentication required.",
+        "operationId": "auth_config_auth_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Auth Config Auth Config Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analyze": {
+      "post": {
+        "tags": [
+          "debate"
+        ],
+        "summary": "Start a debate run",
+        "description": "Validate the ticker on NSE/BSE, then launch a multi-agent debate workflow in the background. Returns a `run_id` immediately \u2014 connect to `GET /stream/{run_id}` to receive live SSE events as each agent finishes.\n\nRequires a Bearer JWT by default. Set `REQUIRE_AUTH=false` in `.env` to allow anonymous calls during local development.",
+        "operationId": "analyze_analyze_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyzeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/traces": {
+      "get": {
+        "tags": [
+          "traces"
+        ],
+        "summary": "List past runs",
+        "description": "Return a summary list of the authenticated user's past debate runs, newest first. Each item contains `id`, `ticker`, `verdict`, and `created_at`. Always requires a valid Bearer JWT.",
+        "operationId": "list_traces_traces_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Traces Traces Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/trace/{run_id}": {
+      "get": {
+        "tags": [
+          "traces"
+        ],
+        "summary": "Get full run state",
+        "description": "Return the complete `GraphState` JSON for a finished debate run.\n\n- **202** \u2014 run is still in progress.\n- **404** \u2014 run not found, or belongs to a different user (intentionally indistinguishable to prevent `run_id` enumeration).\n\nAlways requires a valid Bearer JWT.",
+        "operationId": "get_trace_trace__run_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Trace Trace  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stream/{run_id}": {
+      "get": {
+        "tags": [
+          "debate"
+        ],
+        "summary": "SSE stream for a debate run",
+        "description": "Open a **Server-Sent Events** stream that delivers live updates as each LangGraph agent finishes.\n\n**No auth required** \u2014 the `run_id` UUID is itself the secret.\n\nEvent types emitted (in order):\n| Event | Description |\n|-------|-------------|\n| `trace_entry` | One agent step completed |\n| `evidence` | New evidence items collected |\n| `debate_update` | Bull/bear/analyst structured output |\n| `verdict` | Final BUY / HOLD / AVOID decision |\n| `confidence` | Confidence score breakdown |\n| `partial_debate` | Some agents failed but a verdict exists |\n| `run_failed` | All agents failed; no reliable verdict |\n| `error` | Non-fatal data-fetch warnings |\n| `done` | Stream is complete |\n\nIf you connect *after* the debate has finished the server replays the full final state as a burst before emitting `done`.",
+        "operationId": "stream_stream__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/verdict/{run_id}": {
+      "get": {
+        "tags": [
+          "traces"
+        ],
+        "summary": "Get verdict and debate summary",
+        "description": "Return a lightweight slice of the completed run containing the verdict, confidence breakdown, and key bull/bear points.\n\nResponse fields: `run_id`, `ticker`, `verdict` (`BUY` / `HOLD` / `AVOID` / `null`), `confidence_breakdown`, `bull_points`, `bear_points`, `key_risks`, `run_failed`, `run_failure_reasons`.\n\n- **202** \u2014 run still in progress.\n- **404** \u2014 not found or belongs to another user.",
+        "operationId": "get_verdict_verdict__run_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Verdict Verdict  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/evidence/{run_id}": {
+      "get": {
+        "tags": [
+          "traces"
+        ],
+        "summary": "Get evidence pack",
+        "description": "Return every evidence item collected during the debate: news articles, filings, analyst reports, and financial metrics.\n\nResponse: `{run_id, ticker, evidence: [\u2026], fetch_errors: [\u2026]}`\n\n- **202** \u2014 run still in progress.\n- **404** \u2014 not found or belongs to another user.",
+        "operationId": "get_evidence_evidence__run_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Evidence Evidence  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chart/{ticker}": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "OHLCV chart history",
+        "description": "Return Open/High/Low/Close/Volume (OHLCV) price history for an Indian NSE/BSE ticker using yfinance.\n\n**Query parameters**\n- `range` \u2014 lookback window: `1W`, `1M`, `3M` (default), `6M`, `1Y`, `3Y`, `5Y`\n- `interval` \u2014 bar size: `1d` (default), `1wk`, `1mo`\n\nData is cached in-process for a short period. Never uses synthetic/sample prices.",
+        "operationId": "chart_history_api_chart__ticker__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticker"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "3M",
+              "title": "Range"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "1d",
+              "title": "Interval"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Chart History Api Chart  Ticker  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/market/today": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "Today's market snapshot",
+        "description": "Return current price/change data for the 20-ticker watchlist. Attempts a live yfinance fetch; on failure falls back to the last saved snapshot and sets `stale: true` in the response. No authentication required \u2014 market data is public.",
+        "operationId": "market_today_market_today_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Market Today Market Today Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/market/listings": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "New market listings",
+        "description": "Return new NSE/BSE listings from `data/listings.json`. This file is hand-maintained \u2014 see the file header for update instructions. No authentication required.",
+        "operationId": "market_listings_market_listings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Market Listings Market Listings Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/investors": {
+      "get": {
+        "tags": [
+          "market"
+        ],
+        "summary": "Top investor holdings",
+        "description": "Return curated top-investor portfolio data from `data/investors.json`. Hand-maintained file. No authentication required.",
+        "operationId": "investors_investors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Investors Investors Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Health check",
+        "description": "Returns `{status: ok}` when the server is running. No authentication required.",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AnalyzeRequest": {
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "title": "Ticker",
+            "default": "HDFCBANK"
+          }
+        },
+        "type": "object",
+        "title": "AnalyzeRequest",
+        "description": "Request body for POST /analyze.",
+        "examples": [
+          {
+            "ticker": "HDFCBANK"
+          },
+          {
+            "ticker": "TCS"
+          },
+          {
+            "ticker": "INFY"
+          }
+        ]
+      },
+      "AnalyzeResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "ticker": {
+            "type": "string",
+            "title": "Ticker"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "ticker",
+          "message"
+        ],
+        "title": "AnalyzeResponse",
+        "description": "Immediate response from POST /analyze.  Connect to /stream/{run_id} for live events.",
+        "examples": [
+          {
+            "message": "Debate started. Connect to /stream/{run_id} for live updates.",
+            "run_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+            "ticker": "HDFCBANK",
+            "user": "alice@example.com"
+          }
+        ]
+      },
+      "AuthOut": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "bearer"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "name",
+          "email"
+        ],
+        "title": "AuthOut",
+        "description": "JWT response returned by all /auth/* sign-in endpoints.",
+        "examples": [
+          {
+            "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+            "email": "alice@example.com",
+            "name": "Alice",
+            "token_type": "bearer"
+          }
+        ]
+      },
+      "GoogleIn": {
+        "properties": {
+          "id_token": {
+            "type": "string",
+            "title": "Id Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id_token"
+        ],
+        "title": "GoogleIn",
+        "description": "Request body for POST /auth/google.",
+        "examples": [
+          {
+            "id_token": "<Google Identity Services credential string>"
+          }
+        ]
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "LoginIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LoginIn",
+        "description": "Request body for POST /auth/login.",
+        "examples": [
+          {
+            "email": "alice@example.com",
+            "password": "s3cr3t!!"
+          }
+        ]
+      },
+      "RegisterIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "name",
+          "password"
+        ],
+        "title": "RegisterIn",
+        "description": "Request body for POST /auth/register.",
+        "examples": [
+          {
+            "email": "alice@example.com",
+            "name": "Alice",
+            "password": "s3cr3t!!"
+          }
+        ]
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

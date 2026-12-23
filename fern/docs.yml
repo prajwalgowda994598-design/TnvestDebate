@@ -1,0 +1,12 @@
+instances:
+  - url: prajwalgowda994598-9164933.docs.buildwithfern.com
+
+title: InvestDebate API Docs
+
+navigation:
+  - page: Overview
+    path: ./pages/overview.mdx
+  - api: API Reference
+    specs:
+      - type: openapi
+        path: ./openapi.json
