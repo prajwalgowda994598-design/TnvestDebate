@@ -187,7 +187,7 @@ class TestCallStructured:
         client.chat.completions.create.side_effect = list(responses)
         return client
 
-    def test_returns_parsed_model_on_success(self):
+    def test_returns_parsed_model_on_success(self, capsys):
         from app.llm import call_structured
 
         client = self._client(_make_completion('{"value": 42}'))
@@ -198,6 +198,12 @@ class TestCallStructured:
             )
         assert err is None
         assert result == _Simple(value=42)
+        response_format = client.chat.completions.create.call_args.kwargs["response_format"]
+        assert response_format["type"] == "json_schema"
+        assert response_format["json_schema"]["schema"] == _Simple.model_json_schema()
+        output = capsys.readouterr().out
+        assert "[profile] LLM prompt size: step=_Simple model=any-model" in output
+        assert "words_approx=" in output
 
     def test_retries_on_validation_failure_then_succeeds(self):
         """First response is invalid JSON for the schema; second is valid."""

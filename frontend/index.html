@@ -1,410 +1,140 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-theme="light">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>InvestDebate — AI Investment Analysis</title>
-    <link rel="stylesheet" href="main.css">
-    <link rel="stylesheet" href="animations.css">
-    <link rel="stylesheet" href="responsive.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Roboto+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InvestDebate — Indian Equities Research</title>
+<link rel="icon" type="image/svg+xml" href="investdebate-favicon.svg">
+<link rel="stylesheet" href="css/app.css?v=chat1">
 </head>
 <body>
-
-<!-- ══════════════════════════════════════════════════
-     LOGIN OVERLAY
-════════════════════════════════════════════════════ -->
-<div class="login-overlay" id="loginOverlay">
-    <div class="login-box">
-        <div class="login-logo">
-            <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
-                <rect x="4" y="22" width="7" height="10" fill="#10B981" rx="1"/>
-                <rect x="14" y="14" width="7" height="18" fill="#10B981" rx="1"/>
-                <rect x="24" y="4"  width="7" height="28" fill="#10B981" rx="1"/>
-            </svg>
-            <span class="login-logo-text">InvestDebate</span>
-        </div>
-        <p class="login-subtitle">Multi-agent AI investment research · <strong style="color:var(--accent-cyan)">Not financial advice</strong></p>
-
-        <div class="auth-tabs">
-            <button class="auth-tab active" id="tabSignIn">Sign In</button>
-            <button class="auth-tab"        id="tabSignUp">Sign Up</button>
-        </div>
-
-        <!-- Sign In -->
-        <form class="auth-form" id="loginForm">
-            <div class="form-group">
-                <label>Email</label>
-                <input id="loginEmail" type="email" placeholder="you@example.com" required autocomplete="email"/>
-            </div>
-            <div class="form-group">
-                <label>Password</label>
-                <input id="loginPassword" type="password" placeholder="••••••••" required autocomplete="current-password"/>
-            </div>
-            <button type="submit" class="btn-auth">Sign In</button>
-            <div id="loginMsg" class="login-msg"></div>
-        </form>
-
-        <!-- Sign Up -->
-        <form class="auth-form" id="signupForm" style="display:none">
-            <div class="form-group">
-                <label>Full Name</label>
-                <input id="signupName" type="text" placeholder="Your Name" required/>
-            </div>
-            <div class="form-group">
-                <label>Email</label>
-                <input id="signupEmail" type="email" placeholder="you@example.com" required autocomplete="email"/>
-            </div>
-            <div class="form-group">
-                <label>Password</label>
-                <input id="signupPassword" type="password" placeholder="Min 8 characters" required minlength="8" autocomplete="new-password"/>
-            </div>
-            <div class="form-group">
-                <label>Confirm Password</label>
-                <input id="signupConfirm" type="password" placeholder="Repeat password" required autocomplete="new-password"/>
-            </div>
-            <button type="submit" class="btn-auth">Create Account</button>
-            <div id="signupMsg" class="login-msg"></div>
-        </form>
-
-        <div class="auth-divider">or</div>
-        <button class="btn-google" id="googleSignInBtn">Continue with Google</button>
-
-        <p class="auth-note">Educational software — not financial advice. <a href="evals/results.md" target="_blank">Backtest results →</a></p>
-    </div>
-</div>
-
-<!-- ══════════════════════════════════════════════════
-     HEADER
-════════════════════════════════════════════════════ -->
-<header class="header">
-    <div class="header-container">
-        <!-- Logo -->
-        <div class="logo">
-            <svg width="28" height="28" viewBox="0 0 36 36" fill="none">
-                <rect x="4" y="22" width="7" height="10" fill="#10B981" rx="1"/>
-                <rect x="14" y="14" width="7" height="18" fill="#10B981" rx="1"/>
-                <rect x="24" y="4"  width="7" height="28" fill="#10B981" rx="1"/>
-            </svg>
-            <span class="logo-text">InvestDebate</span>
-        </div>
-
-        <!-- Center: active ticker + status -->
-        <div class="header-center">
-            <div class="ticker-display">
-                <span class="ticker-symbol" id="tickerDisplay">—</span>
-                <span class="market-status live-badge" id="statusDot">READY</span>
-            </div>
-        </div>
-
-        <!-- Right: nav search + user -->
-        <div class="header-right">
-            <form class="nav-search-form" id="navSearchForm">
-                <input id="navTickerInput" type="text"
-                       placeholder="AAPL, RELIANCE.NS…"
-                       maxlength="20" autocomplete="off" spellcheck="false"
-                       aria-label="Stock ticker"/>
-                <button type="submit" class="btn-nav-search" aria-label="Analyze">
-                    <svg width="14" height="14" viewBox="0 0 20 20" fill="none">
-                        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2.2"/>
-                        <path d="M13 13L19 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-                    </svg>
-                </button>
-            </form>
-            <span class="user-name" id="userName"></span>
-            <button class="btn-signout" id="signoutBtn">Sign out</button>
-        </div>
-    </div>
+<header class="topbar">
+  <div class="brand"><img class="logo" src="investdebate-icon.svg" alt=""><strong class="wordmark">Invest<span>Debate</span></strong></div>
+  <form class="topsearch" id="topForm" autocomplete="off">
+    <input id="topTicker" aria-label="Search NSE or BSE ticker" placeholder="Search NSE/BSE (e.g. RELIANCE, TCS)">
+    <button class="btn primary" type="submit">Analyze</button>
+  </form>
+  <div class="strip" aria-label="Market indices">
+    <span class="idx">NIFTY 50 <b class="mono">24,350.20</b> <i class="up mono">+0.42%</i></span>
+    <span class="idx">SENSEX <b class="mono">80,142.15</b> <i class="up mono">+0.38%</i></span>
+  </div>
+  <div class="userbar">
+    <button class="btn ghost" id="themeBtn" type="button" aria-label="Toggle light and dark theme">Dark</button>
+    <span class="user" id="userName">Guest</span>
+    <button class="btn ghost" id="signOut" type="button">Sign in</button>
+  </div>
 </header>
 
-<!-- ══════════════════════════════════════════════════
-     MAIN
-════════════════════════════════════════════════════ -->
-<main class="main-container">
+<div class="shell">
+  <nav class="rail" aria-label="Main">
+    <button class="railbtn active" title="Home" aria-label="Home" data-go="home">⌂</button>
+    <button class="railbtn" title="Watchlist" aria-label="Watchlist" data-go="watch">☆</button>
+    <button class="railbtn" title="History" aria-label="History" data-go="history">◷</button>
+    <button class="railbtn" title="Settings" aria-label="Settings" data-go="settings">⚙</button>
+  </nav>
 
-    <!-- ── HERO SECTION ──────────────────────────── -->
-    <section class="hero-section" id="heroSection">
-        <div class="hero-content">
-            <div class="hero-icon">
-                <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
-                    <rect x="8"  y="40" width="12" height="16" fill="#10B981" rx="2" opacity="0.7"/>
-                    <rect x="26" y="24" width="12" height="32" fill="#10B981" rx="2" opacity="0.85"/>
-                    <rect x="44" y="8"  width="12" height="48" fill="#10B981" rx="2"/>
-                </svg>
-            </div>
-            <h1 class="hero-title">What ticker would you like to analyze?</h1>
-
-            <form class="search-container" id="heroSearchForm">
-                <input type="text" class="search-input" id="tickerInput"
-                       placeholder="Enter ticker (e.g., AAPL, RELIANCE.NS, TATASTEEL.NS)"
-                       maxlength="20" autocomplete="off" spellcheck="false"/>
-                <button type="submit" class="btn-search" id="analyzeBtn" aria-label="Analyze">
-                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2"/>
-                        <path d="M12 12L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    </svg>
-                </button>
-                <div class="autocomplete-list" id="autocompleteList"></div>
-            </form>
-
-            <p class="disclaimer">⚠ Educational tool. Not investment advice.</p>
-            <p class="status-text" id="statusText">Enter a ticker to begin analysis</p>
-
-            <div class="hero-samples">
-                <span>Try:</span>
-                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='AAPL'">AAPL</button>
-                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='TSLA'">TSLA</button>
-                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='MSFT'">MSFT</button>
-                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='RELIANCE.NS'">RELIANCE.NS</button>
-                <button class="sample-btn" onclick="document.getElementById('tickerInput').value='TCS.NS'">TCS.NS</button>
-            </div>
-        </div>
+  <main class="main" id="main">
+    <!-- LANDING (hero text, search box and quick-pick row are kept as in the current site) -->
+    <section id="landing" class="landing">
+      <h1>NSE / BSE Equity Research &amp; Multi-Agent Debate</h1>
+      <p class="sub">Enter any NSE/BSE ticker to run Researcher, ChartReader, Optimist, Skeptic, Judge, and deterministic Fact-Check.</p>
+      <div class="actions">
+        <button class="qa" data-action="analyze"><span class="qa-i">A</span><span><b>Analyze RELIANCE</b><small>Run the stock debate</small></span></button>
+        <button class="qa" data-action="compare"><span class="qa-i">C</span><span><b>Compare with Nifty 50</b><small>Context for the verdict</small></span></button>
+        <button class="qa" data-action="explain"><span class="qa-i">E</span><span><b>Explain the verdict</b><small>See evidence and factors</small></span></button>
+      </div>
+      <form class="heroform" id="heroForm" autocomplete="off">
+        <input id="heroTicker" aria-label="Ticker" placeholder="RELIANCE, RELIANCE.NS, RELIANCE.BO, TCS, INFY…">
+        <button class="btn primary big" type="submit">Analyze</button>
+      </form>
+      <p class="status" id="heroStatus" role="status">Ready — select a watchlist stock or enter a ticker</p>
+      <div class="quick">Quick pick: <button class="chip mono" data-t="RELIANCE.NS">RELIANCE.NS</button><button class="chip mono" data-t="TCS.NS">TCS.NS</button><button class="chip mono" data-t="INFY.NS">INFY.NS</button><button class="chip mono" data-t="HDFCBANK.NS">HDFCBANK.NS</button><button class="chip mono" data-t="ICICIBANK.NS">ICICIBANK.NS</button></div>
     </section>
 
-    <!-- ── DASHBOARD SECTION ─────────────────────── -->
-    <section class="dashboard" id="dashboardSection" style="display:none">
-        <div class="dashboard-grid">
-
-            <!-- ── LEFT: Verdict + Confidence ──── -->
-            <aside class="sidebar-left">
-                <div class="verdict-card">
-                    <div class="verdict-header">
-                        <h2>Investment Verdict</h2>
-                        <span class="confidence-badge" id="confidenceBadge">ANALYZING…</span>
-                    </div>
-
-                    <div class="verdict-display" id="verdictDisplay">
-                        <div class="verdict-text" id="verdictText">ANALYZING</div>
-                        <div class="verdict-description" id="verdictDescription">Processing data…</div>
-                    </div>
-
-                    <!-- Sub-score pills -->
-                    <div class="sub-scores-pills" id="subScoresPills" style="display:none"></div>
-
-                    <!-- Confidence Ring -->
-                    <div class="confidence-section" id="confidenceSection" style="display:none">
-                        <div class="confidence-circle">
-                            <svg class="confidence-ring" viewBox="0 0 200 200">
-                                <defs>
-                                    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-                                        <stop offset="0%"   stop-color="#10B981"/>
-                                        <stop offset="100%" stop-color="#00D9FF"/>
-                                    </linearGradient>
-                                </defs>
-                                <circle cx="100" cy="100" r="90" class="ring-bg"/>
-                                <circle cx="100" cy="100" r="90" class="ring-progress" id="confidenceRing"
-                                        stroke-dasharray="565" stroke-dashoffset="565"/>
-                            </svg>
-                            <div class="confidence-value">
-                                <span class="confidence-percent" id="confidencePercent">0%</span>
-                                <span class="confidence-label">Confidence</span>
-                            </div>
-                        </div>
-
-                        <!-- Breakdown bars -->
-                        <div class="confidence-breakdown">
-                            <div class="breakdown-item">
-                                <label>Evidence</label>
-                                <div class="breakdown-bar"><div class="breakdown-fill" id="fundamentalsBar" style="width:0%"></div></div>
-                                <span class="breakdown-value" id="fundamentalsValue">0%</span>
-                            </div>
-                            <div class="breakdown-item">
-                                <label>Recency</label>
-                                <div class="breakdown-bar"><div class="breakdown-fill" id="growthBar" style="width:0%"></div></div>
-                                <span class="breakdown-value" id="growthValue">0%</span>
-                            </div>
-                            <div class="breakdown-item">
-                                <label>Fact-Check</label>
-                                <div class="breakdown-bar"><div class="breakdown-fill" id="valuationBar" style="width:0%"></div></div>
-                                <span class="breakdown-value" id="valuationValue">0%</span>
-                            </div>
-                            <div class="breakdown-item">
-                                <label>Arg. Gap</label>
-                                <div class="breakdown-bar"><div class="breakdown-fill" id="sentimentBar" style="width:0%"></div></div>
-                                <span class="breakdown-value" id="sentimentValue">0%</span>
-                            </div>
-                            <div class="breakdown-item">
-                                <label>Signal</label>
-                                <div class="breakdown-bar"><div class="breakdown-fill" id="technicalBar" style="width:0%"></div></div>
-                                <span class="breakdown-value" id="technicalValue">0%</span>
-                            </div>
-                        </div>
-                        <p class="conf-explain" id="confidenceExplain"></p>
-                    </div>
-
-                    <!-- Price metrics -->
-                    <div class="price-info">
-                        <div class="price-item">
-                            <span class="price-label">Current Price</span>
-                            <span class="price-value" id="currentPrice">—</span>
-                        </div>
-                        <div class="price-item">
-                            <span class="price-label">52W High</span>
-                            <span class="price-value" id="priceHigh">—</span>
-                        </div>
-                        <div class="price-item">
-                            <span class="price-label">52W Low</span>
-                            <span class="price-value" id="priceLow">—</span>
-                        </div>
-                        <div class="price-item">
-                            <span class="price-label">1M Change</span>
-                            <span class="price-value" id="change1M">—</span>
-                        </div>
-                    </div>
-
-                    <!-- Action buttons -->
-                    <div class="verdict-actions">
-                        <button class="btn-action btn-primary"   id="exportBtn">↓ Export Report</button>
-                        <button class="btn-action btn-secondary" id="shareBtn">⤴ Share</button>
-                    </div>
-                </div>
-
-                <!-- Partial / Failed banners -->
-                <div class="partial-banner" id="partialBanner" style="display:none"></div>
-
-                <div class="failed-section" id="failedSection" style="display:none">
-                    <div class="failed-title">✗ Analysis Failed</div>
-                    <p class="failed-desc">All LLM calls failed — check API key in <code>.env</code></p>
-                    <ul id="failedList" class="failed-list"></ul>
-                </div>
-
-                <div class="warnings-section" id="warningsSection" style="display:none">
-                    <div class="section-title" style="color:var(--accent-yellow)">⚠ Fetch Warnings</div>
-                    <ul id="warningsList" class="warnings-list"></ul>
-                </div>
-            </aside>
-
-            <!-- ── CENTER: Timeline + Transcript ── -->
-            <main class="main-content">
-
-                <!-- Agent timeline -->
-                <section class="timeline-section">
-                    <h2 class="section-title">Agent Execution Pipeline</h2>
-                    <div class="agent-timeline" id="agentTimeline"></div>
-                </section>
-
-                <!-- Debate points (bull / bear / risks) -->
-                <section class="debate-section" id="debateSection" style="display:none">
-                    <h2 class="section-title">Debate Summary</h2>
-                    <div id="debatePoints"></div>
-                </section>
-
-                <!-- Agent output cards -->
-                <section class="agent-cards-section" id="agentCardsSection" style="display:none">
-                    <h2 class="section-title">
-                        Agent Outputs
-                        <span class="done-badge" id="agentsDoneCount">0 done</span>
-                    </h2>
-                    <div class="agent-cards-grid" id="agentCardsGrid"></div>
-                </section>
-
-                <!-- Live transcript -->
-                <section class="transcript-section" id="transcriptSection" style="display:none">
-                    <h2 class="section-title">Live Transcript</h2>
-                    <div class="transcript-container" id="transcriptContainer"></div>
-                </section>
-
-            </main>
-
-            <!-- ── RIGHT: Price chart + Evidence ── -->
-            <aside class="sidebar-right">
-
-                <!-- Price sparkline -->
-                <section class="chart-section">
-                    <h2 class="section-title">Price Chart (90d)</h2>
-                    <div class="chart-container" id="priceChart"></div>
-                </section>
-
-                <!-- Technical indicators -->
-                <section class="indicators-section">
-                    <h2 class="section-title">Technical Indicators</h2>
-                    <div id="indicatorsPanel">
-                        <p style="color:var(--text-muted);font-size:13px;padding:8px 0">Waiting for ChartReader…</p>
-                    </div>
-                </section>
-
-                <!-- Evidence viewer -->
-                <section class="evidence-section">
-                    <h2 class="section-title">
-                        Evidence Pack
-                        <span class="done-badge" id="evidenceCount">0 items</span>
-                    </h2>
-                    <div class="evidence-tabs">
-                        <button class="tab-btn active" data-tab="all">All</button>
-                        <button class="tab-btn" data-tab="price">Price</button>
-                        <button class="tab-btn" data-tab="fundamental">Fundamentals</button>
-                        <button class="tab-btn" data-tab="news">News</button>
-                        <button class="tab-btn" data-tab="filing">Filings</button>
-                    </div>
-                    <div class="evidence-search">
-                        <input type="text" id="evidenceSearch" placeholder="Search by ID, type, description…"/>
-                    </div>
-                    <div class="evidence-list" id="evidenceList"></div>
-                </section>
-
-            </aside>
-        </div><!-- .dashboard-grid -->
-    </section><!-- #dashboardSection -->
-
-</main>
-
-<!-- ══════════════════════════════════════════════════
-     LOADING OVERLAY
-════════════════════════════════════════════════════ -->
-<div class="loading-overlay" id="loadingOverlay" style="display:none">
-    <div class="loading-content">
-        <div class="loading-spinner"></div>
-        <p class="loading-text">Analyzing <span id="loadingTicker">—</span>…</p>
-        <p class="loading-subtext" id="loadingAgent">Initializing agents</p>
-        <div class="loading-progress">
-            <div class="progress-bar" id="progressBar"></div>
+    <!-- STOCK VIEW -->
+    <section id="stock" class="stock" hidden>
+      <div class="stockhead">
+        <div>
+          <h2 id="symName">RELIANCE</h2>
+          <div class="muted"><span class="tag" id="symExch">NSE</span> <span id="symSub">Indian equity</span></div>
         </div>
-        <button class="btn-secondary" id="dismissLoadingBtn">Dismiss overlay</button>
-    </div>
+        <div class="pricebox">
+          <div class="price mono" id="symPrice">₹—</div>
+          <div class="mono" id="symChg">—</div>
+          <div class="muted small" id="dataBadge">Delayed data</div>
+        </div>
+      </div>
+
+      <div class="card chartcard" id="chartCard">
+        <div class="toolbar">
+          <div class="seg" id="rangePills" role="group" aria-label="Timeframe"></div>
+          <div class="seg" id="typePills" role="group" aria-label="Chart type">
+            <button data-type="candles" class="on">Candles</button><button data-type="area">Area</button><button data-type="line">Line</button>
+          </div>
+          <div class="seg" id="indPills" role="group" aria-label="Indicators">
+            <button data-ind="volume" class="on">Volume</button><button data-ind="sma20">SMA 20</button><button data-ind="sma50">SMA 50</button>
+          </div>
+          <div class="seg">
+            <button id="resetBtn" title="Reset zoom">Reset</button>
+            <button id="fsBtn" title="Full screen">⛶</button>
+          </div>
+        </div>
+        <div class="legend mono" id="legend" aria-live="off"></div>
+        <div class="chartwrap"><div id="chartEl" class="chartel"></div><div class="chartnote" id="chartNote"></div></div>
+      </div>
+
+      <div class="stats" id="stats"></div>
+
+      <div class="tabs" role="tablist" id="tabs">
+        <button role="tab" class="on" data-tab="overview">Overview</button>
+        <button role="tab" data-tab="debate">Debate</button>
+        <button role="tab" data-tab="room">Debate Room</button>
+        <button role="tab" data-tab="evidence">Evidence <span class="count" id="evCount">0</span></button>
+        <button role="tab" data-tab="fundamentals">Fundamentals</button>
+        <button role="tab" data-tab="sources">Sources</button>
+        <button role="tab" data-tab="risk">Risk</button>
+        <button role="tab" data-tab="news">News</button>
+        <button role="tab" data-tab="tv">Full TradingView</button>
+      </div>
+      <div id="tabBody" class="card tabbody"></div>
+    </section>
+  </main>
+
+  <aside class="insight" id="insight" aria-label="Insight panel">
+    <div class="card" id="verdictCard"></div>
+    <div class="card" id="signalCard"></div>
+    <div class="card" id="stepsCard"></div>
+    <div class="card" id="watchCard"></div>
+  </aside>
 </div>
 
-<!-- ══════════════════════════════════════════════════
-     ERROR MODAL
-════════════════════════════════════════════════════ -->
-<div class="modal" id="errorModal" style="display:none">
-    <div class="modal-content error-modal">
-        <div class="modal-header">
-            <h2>Analysis Error</h2>
-            <button class="btn-close" id="closeErrorBtn">✕</button>
-        </div>
-        <div class="modal-body">
-            <p id="errorMessage"></p>
-        </div>
-        <div class="modal-footer">
-            <button class="btn-primary"   id="retryBtn">Retry</button>
-            <button class="btn-secondary" id="closeErrorModalBtn">Close</button>
-        </div>
-    </div>
-</div>
+<footer class="foot">Educational only. Not investment advice. Not SEBI-registered advice. Confidence is a heuristic, not a probability.</footer>
 
-<!-- ══════════════════════════════════════════════════
-     DISCLAIMER BAR
-════════════════════════════════════════════════════ -->
-<footer class="disclaimer-bar">
-    <span>⚠ Educational software — NOT financial advice</span>
-    <span class="disc-sep">·</span>
-    <a href="/docs" target="_blank" rel="noopener">API Docs</a>
-    <span class="disc-sep">·</span>
-    <a href="evals/results.md" target="_blank" rel="noopener">Backtest Results (~50% accuracy)</a>
-    <span class="disc-sep">·</span>
-    <span>Cmd+K to search</span>
-</footer>
+<!-- Project assistant widget (see js/chatwidget.js) -->
+<button class="cb-toggle" id="cbToggle" type="button" aria-label="Open project assistant" aria-controls="cbPanel" aria-expanded="false">Ask</button>
+<aside class="cb-panel" id="cbPanel" aria-label="Project assistant" hidden>
+  <div class="cb-head">
+    <strong>Project Assistant</strong>
+    <span class="cb-head-actions">
+      <button class="btn ghost" id="cbClear" type="button">Clear</button>
+      <button class="btn ghost" id="cbClose" type="button" aria-label="Close project assistant">&times;</button>
+    </span>
+  </div>
+  <div class="cb-msgs" id="cbMsgs" role="log" aria-live="polite">
+    <div class="cb-msg cb-bot" id="cbWelcome"><p>Hi! Ask me how this project works, e.g. “How does the fact-check gate work?”</p></div>
+  </div>
+  <form class="cb-form" id="cbForm" autocomplete="off">
+    <input id="cbInput" aria-label="Question about the project" placeholder="Ask about InvestDebate…">
+    <button class="btn primary" id="cbSend" type="submit">Send</button>
+  </form>
+</aside>
 
-<!-- ══════════════════════════════════════════════════
-     SCRIPTS (defer — load after DOM)
-════════════════════════════════════════════════════ -->
-<script src="js/utils.js"      defer></script>
-<script src="js/chart.js"      defer></script>
-<script src="js/timeline.js"   defer></script>
-<script src="js/transcript.js" defer></script>
-<script src="js/verdict.js"    defer></script>
-<script src="js/evidence.js"   defer></script>
-<script src="js/app.js"        defer></script>
-
+<!-- TradingView Lightweight Charts (open source). If this URL fails, the page falls back to a built-in canvas chart.
+     Confirm the version exists in DevTools > Network, or pin another v5 release. -->
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.2.1/dist/lightweight-charts.standalone.production.js" onerror="window.__lwFailed=true"></script>
+<script src="js/data.js"></script>
+<script src="js/chart.js"></script>
+<script src="js/app.js?v=retry3"></script>
+<script src="js/chatwidget.js?v=chat1"></script>
 </body>
 </html>

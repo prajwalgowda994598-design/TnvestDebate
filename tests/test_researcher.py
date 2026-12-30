@@ -44,19 +44,15 @@ class TestRunResearcher:
         headlines = [
             {"title": "Apple launches new chip", "source": "Reuters", "url": "https://x", "date": date(2025, 1, 10)},
         ]
-        excerpts = [
-            {"date": date(2024, 11, 1), "form": "10-K", "text": "Apple designs smartphones and personal computers."},
-        ]
 
         with patch("app.agents.researcher.fetch_price_history", return_value=(_sample_price_rows(), None)), \
              patch("app.agents.researcher.fetch_fundamentals", return_value=(fundamentals, [])), \
-             patch("app.agents.researcher.fetch_headlines", return_value=(headlines, [])), \
-             patch("app.agents.researcher.fetch_filing_excerpts", return_value=(excerpts, [])):
+             patch("app.agents.researcher.fetch_headlines", return_value=(headlines, [])):
             result = run_researcher(GraphState(ticker="AAPL"))
 
         pack = result["evidence_pack"]
         types = {ev.type for ev in pack}
-        assert types == {"price", "fundamental", "news", "filing"}
+        assert types == {"price", "fundamental", "news"}
         assert [ev.id for ev in pack] == [f"E{i}" for i in range(1, len(pack) + 1)]
 
         # Gross Margin 0.45 -> 45.0%
@@ -64,39 +60,30 @@ class TestRunResearcher:
         assert gm.value_or_text == 45.0
         assert gm.unit == "%"
 
-        # Filing evidence preserved with exact date
-        filing = next(ev for ev in pack if ev.type == "filing")
-        assert filing.source == "SEC EDGAR"
-        assert filing.date == date(2024, 11, 1)
-
         assert result["fetch_errors"] == []
         assert result["trace"][-1].agent == "Researcher"
-        assert "filing=1" in result["trace"][-1].output_summary
 
-    def test_indian_ticker_skips_edgar_gracefully(self):
+    def test_indian_ticker_collects_price_fund_news(self):
         fundamentals = {"Trailing P/E": 24.0, "Currency": "INR"}
         headlines = [
             {"title": "Reliance posts quarterly results", "source": "Mint", "url": "https://x", "date": date(2025, 1, 10)},
         ]
-        edgar_skip = ["EDGAR filings skipped for RELIANCE.NS: Indian tickers (.NS/.BO) are not listed on SEC EDGAR."]
 
         with patch("app.agents.researcher.fetch_price_history", return_value=(_sample_price_rows(), None)), \
              patch("app.agents.researcher.fetch_fundamentals", return_value=(fundamentals, [])), \
-             patch("app.agents.researcher.fetch_headlines", return_value=(headlines, [])), \
-             patch("app.agents.researcher.fetch_filing_excerpts", return_value=([], edgar_skip)):
+             patch("app.agents.researcher.fetch_headlines", return_value=(headlines, [])):
             result = run_researcher(GraphState(ticker="RELIANCE.NS"))
 
         types = {ev.type for ev in result["evidence_pack"]}
         assert types == {"price", "fundamental", "news"}
-        assert any("EDGAR filings skipped" in e for e in result["fetch_errors"])
+        assert result["fetch_errors"] == []
 
     def test_degrades_gracefully_when_all_sources_fail(self):
         with patch("app.agents.researcher.fetch_price_history", return_value=([], "price error")), \
              patch("app.agents.researcher.fetch_fundamentals", return_value=({}, ["fund error"])), \
-             patch("app.agents.researcher.fetch_headlines", return_value=([], ["news error"])), \
-             patch("app.agents.researcher.fetch_filing_excerpts", return_value=([], ["edgar error"])):
+             patch("app.agents.researcher.fetch_headlines", return_value=([], ["news error"])):
             result = run_researcher(GraphState(ticker="BAD"))
 
         assert result["evidence_pack"] == []
-        assert result["fetch_errors"] == ["price error", "fund error", "news error", "edgar error"]
+        assert result["fetch_errors"] == ["price error", "fund error", "news error"]
         assert result["trace"][-1].agent == "Researcher"

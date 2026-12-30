@@ -1,0 +1,48 @@
+# InvestDebate
+
+**InvestDebate** is a multi-agent AI system that runs a structured bull-vs-bear debate
+for any Indian stock (NSE/BSE) and returns a verdict of **BUY**, **HOLD**, or **AVOID**,
+backed by live market data, analyst evidence, and a confidence breakdown.
+
+> ⚠️ **Educational software only. This is not financial advice.**
+> InvestDebate is a portfolio demonstration project.
+> No output from this system should be used to make real investment decisions.
+
+---
+
+## How it works
+
+1. **POST /analyze** — submit a ticker symbol (e.g. `HDFC`, `TCS`, `INFY`).
+   The API validates the symbol on NSE/BSE, starts a LangGraph debate workflow in the
+   background, and immediately returns a `run_id`.
+
+2. **GET /stream/{run_id}** — connect a Server-Sent Events (SSE) client to receive
+   live updates as each agent finishes: `trace_entry`, `evidence`, `debate_update`,
+   `verdict`, `confidence`, and `done`.
+
+3. **GET /trace/{run_id}** — retrieve the full stored state for a completed run
+   (requires authentication).
+
+4. **GET /verdict/{run_id}** — a lightweight slice returning just the verdict, confidence
+   breakdown, and key bull/bear points.
+
+---
+
+## Authentication
+
+Most write and history endpoints require a **Bearer JWT** in the `Authorization` header.
+Obtain a token from `POST /auth/register` (email/password) or `POST /auth/login`.
+Google Identity Services sign-in is available via `POST /auth/google` when
+`GOOGLE_CLIENT_ID` is configured.
+
+---
+
+## Quick start (local)
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env   # fill in SECRET_KEY, OPENAI_API_KEY
+uvicorn app.api:app --reload
+```
+
+The interactive Swagger UI is available at `http://localhost:8000/docs`.

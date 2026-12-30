@@ -15,16 +15,20 @@ Design notes:
 from __future__ import annotations
 
 import logging
+import os
 from datetime import date, timedelta
 from typing import Any
 
+from app.cache import DataCache
 from app.graph.state import AgentCall, Evidence, GraphState
 from app.llm import FAST_MODEL, fast_client
-from app.tools.edgar import fetch_filing_excerpts
 from app.tools.market_data import fetch_fundamentals, fetch_price_history
 from app.tools.news import fetch_headlines
 
 log = logging.getLogger(__name__)
+
+# Per-ticker evidence cache (seconds; 0 disables). Only complete packs are stored.
+_research_cache = DataCache(ttl_sec=float(os.getenv("DATA_CACHE_TTL_SEC", "300")))
 
 
 def _iso_now() -> str:
@@ -75,6 +79,30 @@ def run_researcher(state: GraphState) -> dict:
     """
     ticker = state.ticker
     fetch_errors: list[str] = list(state.fetch_errors)
+
+    cached = _research_cache.get(ticker)
+    if cached is not None:
+        cached_items, cached_errors = cached
+        fetch_errors.extend(cached_errors)
+        trace_entry = AgentCall(
+            agent="Researcher",
+            timestamp=_iso_now(),
+            input_summary=f"ticker={ticker}",
+            output_summary=(
+                f"Evidence pack: {len(cached_items)} items (cached). "
+                f"fetch_errors={len(fetch_errors)}"
+            ),
+            retry_number=0,
+            fact_check_failures=[],
+        )
+        log.info("Researcher: %s", trace_entry.output_summary)
+        return {
+            "evidence_pack": list(cached_items),
+            "fetch_errors": fetch_errors,
+            "trace": state.trace + [trace_entry],
+        }
+
+    prior_error_count = len(fetch_errors)
     builder = EvidenceBuilder()
 
     # ── 1. Price history ──────────────────────────────────────────────────────
@@ -267,20 +295,6 @@ def run_researcher(state: GraphState) -> dict:
             description=f"Headline: {h['title'][:60]}",
         )
 
-    # ── 4. SEC EDGAR filings (US tickers only; degrades gracefully for .NS/.BO)
-    excerpts, edgar_errors = fetch_filing_excerpts(ticker, form="10-K")
-    fetch_errors.extend(edgar_errors)
-
-    for ex in excerpts:
-        builder.add(
-            type="filing",
-            source="SEC EDGAR",
-            date_val=ex["date"],
-            value_or_text=ex["text"],
-            unit=None,
-            description=f"SEC {ex['form']} excerpt",
-        )
-
     # ── Trace entry ───────────────────────────────────────────────────────────
     n_price = sum(1 for e in builder.items if e.type == "price")
     n_fund = sum(1 for e in builder.items if e.type == "fundamental")
@@ -301,6 +315,13 @@ def run_researcher(state: GraphState) -> dict:
     )
 
     log.info("Researcher: %s", trace_entry.output_summary)
+
+    # Cache only when the critical fetches (price + fundamentals) succeeded, so a
+    # transient failure is never replayed to later runs.
+    if n_price and n_fund:
+        _research_cache.set(
+            ticker, (list(builder.items), list(fetch_errors[prior_error_count:]))
+        )
 
     return {
         "evidence_pack": builder.items,

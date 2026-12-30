@@ -19,6 +19,7 @@ uncertainty rather than forcing a strong verdict.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 
 from app.graph.state import AgentCall, GraphState, JudgeVerdict
@@ -47,11 +48,22 @@ Rules:
     * sentiment: omit if no news evidence.
     * technicals: omit if no technical summary is available; set to 5.0 only if
       the summary explicitly says neutral.
-- bull_points and bear_points must each contain exactly 3 items.
+- Include up to 3 bull_points and bear_points, using only validated claims.
+- If a side has no validated claims, return an empty list for that side.
+- Never invent replacement claims to meet a requested list length.
 - key_risks must contain 1–3 items.
 - reasoning must be 2–4 sentences.
-- Do NOT invent evidence. Only reference claims that appeared in the debate.
+- Only use claims and evidence shown in the prompt. Any numeric value must match
+  the value for its cited evidence ID; otherwise omit the number.
+- Keep each point concise. Do not restate the full debate.
 """
+
+
+def _compact(text: str, limit: int) -> str:
+    normalized = " ".join(text.split())
+    if len(normalized) <= limit:
+        return normalized
+    return normalized[: limit - 1].rstrip() + "…"
 
 
 def run_judge(state: GraphState) -> dict:
@@ -73,18 +85,48 @@ def run_judge(state: GraphState) -> dict:
     bull = state.bull_case
     bear = state.bear_case
 
-    bull_claims = "\n".join(f"- {c}" for c in (bull.claims if bull else []))
-    bull_rebuttal = bull.rebuttal if bull else "N/A"
-    bear_claims = "\n".join(f"- {c}" for c in (bear.claims if bear else []))
-    bear_rebuttal = bear.rebuttal if bear else "N/A"
+    bull_claims = "\n".join(
+        f"- {_compact(c, 240)}" for c in (bull.claims if bull else [])
+    ) or "- No bull claims available."
+    bull_rebuttal = _compact(bull.rebuttal, 320) if bull and bull.rebuttal else "N/A"
+    bear_claims = "\n".join(
+        f"- {_compact(c, 240)}" for c in (bear.claims if bear else [])
+    ) or "- No bear claims available."
+    bear_rebuttal = _compact(bear.rebuttal, 320) if bear and bear.rebuttal else "N/A"
     brief = state.analyst_brief
-    technicals = state.technicals or "Technical analysis not available — omit technicals sub-score (set to null)."
+    technicals = _compact(state.technicals, 500) if state.technicals else (
+        "Unavailable; omit technicals sub-score."
+    )
+    cited_ids = {
+        eid
+        for text in [
+            *(bull.claims if bull else []),
+            bull_rebuttal,
+            *(bear.claims if bear else []),
+            bear_rebuttal,
+        ]
+        for eid in re.findall(r"\bE\d+\b", text)
+    }
+    evidence_by_id = {ev.id: ev for ev in state.evidence_pack}
+    evidence_lines = []
+    for evidence_id in sorted(cited_ids, key=lambda value: int(value[1:])):
+        ev = evidence_by_id.get(evidence_id)
+        if ev is None:
+            continue
+        value = _compact(str(ev.value_or_text), 100)
+        unit = f" {ev.unit}" if ev.unit else ""
+        evidence_lines.append(f"{ev.id} {ev.description}={value}{unit}")
+    evidence_text = "\n".join(evidence_lines) or "No cited evidence available."
 
     # If this is a retry, inject the specific fact-check failures so the
     # Judge knows exactly which citations to fix.
     retry_note = ""
-    if state.retry_count > 0 and state.fact_check_failures:
-        failures_text = "\n".join(f"  - {f}" for f in state.fact_check_failures)
+    judge_failures = [
+        failure for failure in state.fact_check_failures
+        if failure.startswith("Judge ")
+    ]
+    if state.retry_count > 0 and judge_failures:
+        failures_text = "\n".join(f"  - {f}" for f in judge_failures)
         retry_note = (
             f"\n\n⚠ RETRY {state.retry_count}: The previous verdict failed "
             f"fact-checking. Fix these specific issues before responding:\n"
@@ -93,15 +135,17 @@ def run_judge(state: GraphState) -> dict:
         )
 
     user_prompt = (
-        f"Ticker: {state.ticker}\n\n"
-        f"Analyst data gaps: {brief.data_gaps if brief else []}\n\n"
-        f"--- TECHNICAL SUMMARY ---\n{technicals}\n\n"
-        f"--- BULL CASE ---\n{bull_claims}\n\n"
-        f"Optimist rebuttal to bear: {bull_rebuttal}\n\n"
-        f"--- BEAR CASE ---\n{bear_claims}\n\n"
-        f"Skeptic rebuttal to bull: {bear_rebuttal}\n\n"
-        f"Deliver the verdict. Remember: prefer HOLD under uncertainty. "
-        f"Provide exactly 3 bull_points, 3 bear_points, 1-3 key_risks."
+        f"Ticker: {state.ticker}\n"
+        f"Data gaps: {', '.join(_compact(gap, 100) for gap in (brief.data_gaps[:3] if brief else [])) or 'None reported'}\n"
+        f"Technical summary: {technicals}\n"
+        f"Evidence (ID, metric=value):\n{evidence_text}\n"
+        f"Bull claims:\n{bull_claims}\n"
+        f"Bull rebuttal: {bull_rebuttal}\n"
+        f"Bear claims:\n{bear_claims}\n"
+        f"Bear rebuttal: {bear_rebuttal}\n"
+        "Choose BUY, HOLD, or AVOID. Prefer HOLD under uncertainty, especially "
+        "if either side has no validated claims. Do not invent claims to fill "
+        "the lists. Return up to 3 points per side and 1-3 key_risks."
         f"{retry_note}"
     )
 

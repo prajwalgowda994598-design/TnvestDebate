@@ -36,6 +36,7 @@ from app.graph.state import (
     GraphState,
     JudgeVerdict,
     NewsBrief,
+    Rebuttal,
     SentimentBrief,
     SubScores,
 )
@@ -343,13 +344,10 @@ class TestAnalystMerge:
 
 class TestPhase1Workflow:
     def test_graph_has_phase1_nodes(self):
-        """Compiled graph must include all four specialist nodes."""
+        """Compiled graph must include the parallel specialists node and the merge node."""
         from app.graph.workflow import debate_graph
         nodes = set(debate_graph.nodes)
-        assert "fundamentals_analyst" in nodes
-        assert "news_analyst" in nodes
-        assert "sentiment_analyst" in nodes
-        assert "chart_reader" in nodes
+        assert "specialists" in nodes
         assert "analyst" in nodes
 
     def test_full_pipeline_phase1(self):
@@ -381,10 +379,6 @@ class TestPhase1Workflow:
         merged = _mock_analyst_brief()
         bull_first = Argument(claims=["Strong revenue growth (E1)"])
         bear_first = Argument(claims=["High debt load (E2)"])
-        bull_rebuttal = Argument(claims=["Strong revenue growth (E1)"],
-                                  rebuttal="Debt is manageable (E2)")
-        bear_rebuttal = Argument(claims=["High debt load (E2)"],
-                                  rebuttal="Growth rate is decelerating (E1)")
         verdict = JudgeVerdict(
             verdict="HOLD",
             reasoning="The debate is balanced.",
@@ -397,25 +391,11 @@ class TestPhase1Workflow:
             ),
         )
 
-        # Queue maps call order across all patched call_structured
-        queue = [
-            (fb, None),           # FundamentalsAnalyst
-            (nb, None),           # NewsAnalyst
-            (sb, None),           # SentimentAnalyst
-            (merged, None),       # Analyst merge
-            (bull_first, None),   # Optimist
-            (bear_first, None),   # Skeptic
-            (bull_rebuttal, None),# Optimist-Rebuttal
-            (bear_rebuttal, None),# Skeptic-Rebuttal
-            (verdict, None),      # Judge
-        ]
-
-        def mock_cs(*args, **kwargs):
-            return queue.pop(0) if queue else (verdict, None)
+        bull_rebuttal_response = Rebuttal(rebuttal="Debt is manageable (E2)")
+        bear_rebuttal_response = Rebuttal(rebuttal="Growth rate is decelerating (E1)")
 
         with patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker), \
              patch("app.tools.news.feedparser.parse", return_value=mock_feed), \
-             patch("app.tools.edgar.requests.get", side_effect=Exception("skip")), \
              patch("app.agents.fundamentals.reasoning_client",   MagicMock()), \
              patch("app.agents.news_analyst.reasoning_client",   MagicMock()), \
              patch("app.agents.sentiment.fast_client",           MagicMock()), \
@@ -425,13 +405,25 @@ class TestPhase1Workflow:
              patch("app.agents.optimist.reasoning_client",       MagicMock()), \
              patch("app.agents.skeptic.reasoning_client",        MagicMock()), \
              patch("app.agents.judge.reasoning_client",          MagicMock()), \
-             patch("app.agents.fundamentals.call_structured",    side_effect=mock_cs), \
-             patch("app.agents.news_analyst.call_structured",    side_effect=mock_cs), \
-             patch("app.agents.sentiment.call_structured",       side_effect=mock_cs), \
-             patch("app.agents.analyst.call_structured",         side_effect=mock_cs), \
-             patch("app.agents.optimist.call_structured",        side_effect=mock_cs), \
-             patch("app.agents.skeptic.call_structured",         side_effect=mock_cs), \
-             patch("app.agents.judge.call_structured",           side_effect=mock_cs):
+             patch("app.agents.fundamentals.call_structured",    return_value=(fb, None)), \
+             patch("app.agents.news_analyst.call_structured",    return_value=(nb, None)), \
+             patch("app.agents.sentiment.call_structured",       return_value=(sb, None)), \
+             patch("app.agents.analyst.call_structured",         return_value=(merged, None)), \
+             patch(
+                 "app.agents.optimist.call_structured",
+                 side_effect=[
+                     (bull_first, None),
+                     (bull_rebuttal_response, None),
+                 ],
+             ), \
+             patch(
+                 "app.agents.skeptic.call_structured",
+                 side_effect=[
+                     (bear_first, None),
+                     (bear_rebuttal_response, None),
+                 ],
+             ), \
+             patch("app.agents.judge.call_structured",           return_value=(verdict, None)):
 
             result = debate_graph.invoke(GraphState(ticker="TEST"))
 
@@ -450,4 +442,5 @@ class TestPhase1Workflow:
         assert "FundamentalsAnalyst" in agent_names
         assert "NewsAnalyst" in agent_names
         assert "SentimentAnalyst" in agent_names
+        assert "ChartReader" in agent_names
         assert "Analyst" in agent_names

@@ -122,6 +122,12 @@ class Argument(BaseModel):
     rebuttal: Optional[str] = None
 
 
+class Rebuttal(BaseModel):
+    """A focused rebuttal returned without regenerating the agent's claims."""
+
+    rebuttal: str
+
+
 class SubScores(BaseModel):
     """
     Component scores (0–10) used by the Judge and surfaced in the UI.
@@ -199,6 +205,10 @@ class GraphState(BaseModel):
     # retry / control flow
     retry_count: int = 0
     fact_check_failures: list[str] = Field(default_factory=list)
+    # Pre-Judge citation checks remain in the final confidence calculation.
+    citation_validation_failures: list[str] = Field(default_factory=list)
+    citation_validation_total: int = 0
+    citation_validation_passed: int = 0
 
     # run-level failure flag — set when the Judge produced no valid output
     # (e.g. all LLM calls failed).  When True, verdict and confidence must

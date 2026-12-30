@@ -13,8 +13,9 @@ What it does
    within NUMERIC_TOLERANCE (relative).
 4. Returns a FactCheckResult listing failures per agent.
 
-The graph uses this result to decide whether to route back to the offending
-agent for a correction pass (max MAX_RETRIES times).
+The graph uses this result to retry Judge-owned citation failures only.
+Optimist/Skeptic failures are reported to confidence because rerunning the
+Judge cannot change those agent outputs.
 
 Evidence ID format
 ------------------
@@ -57,6 +58,12 @@ class FactCheckResult:
 
     passed_citations: int = 0
     # How many passed (id exists AND numeric check passed)
+
+    def merge(self, other: FactCheckResult) -> None:
+        self.failures.extend(other.failures)
+        self.cited_ids.update(other.cited_ids)
+        self.total_citations += other.total_citations
+        self.passed_citations += other.passed_citations
 
     @property
     def pass_rate(self) -> float | None:
@@ -179,18 +186,38 @@ def _check_text(
             result.passed_citations += 1
 
 
+def validate_text(
+    text: str,
+    label: str,
+    evidence_index: dict[str, Any],
+    *,
+    require_citation: bool = False,
+) -> FactCheckResult:
+    """Validate one claim or rebuttal against the evidence pack."""
+    result = FactCheckResult()
+    if require_citation and not _extract_ids(text):
+        result.total_citations = 1
+        result.failures.append(f"{label}: no evidence citation")
+        return result
+    _check_text(text, label, evidence_index, result)
+    return result
+
+
 # ── Public entry point ─────────────────────────────────────────────────────────
 
 
-def run_fact_check(state) -> FactCheckResult:
+def run_fact_check(
+    state,
+    *,
+    include_debate: bool = True,
+    include_verdict: bool = True,
+) -> FactCheckResult:
     """
     Check all agent outputs in state against the evidence pack.
 
     Accepts GraphState (or any object with the same attributes).
     Returns a FactCheckResult — does not mutate state.
     """
-    from app.graph.state import GraphState  # local import to avoid circular
-
     # Build a fast ID → value_or_text lookup
     evidence_index: dict[str, Any] = {
         ev.id: ev.value_or_text for ev in state.evidence_pack
@@ -201,19 +228,19 @@ def run_fact_check(state) -> FactCheckResult:
     # ── Collect all texts to check, with labels ────────────────────────────────
     checks: list[tuple[str, str]] = []  # (text, label)
 
-    if state.bull_case:
+    if include_debate and state.bull_case:
         for i, claim in enumerate(state.bull_case.claims, 1):
             checks.append((claim, f"Optimist claim {i}"))
         if state.bull_case.rebuttal:
             checks.append((state.bull_case.rebuttal, "Optimist rebuttal"))
 
-    if state.bear_case:
+    if include_debate and state.bear_case:
         for i, claim in enumerate(state.bear_case.claims, 1):
             checks.append((claim, f"Skeptic claim {i}"))
         if state.bear_case.rebuttal:
             checks.append((state.bear_case.rebuttal, "Skeptic rebuttal"))
 
-    if state.verdict:
+    if include_verdict and state.verdict:
         for i, pt in enumerate(state.verdict.bull_points, 1):
             checks.append((pt, f"Judge bull_point {i}"))
         for i, pt in enumerate(state.verdict.bear_points, 1):
@@ -222,6 +249,6 @@ def run_fact_check(state) -> FactCheckResult:
             checks.append((r, f"Judge key_risk {i}"))
 
     for text, label in checks:
-        _check_text(text, label, evidence_index, result)
+        result.merge(validate_text(text, label, evidence_index))
 
     return result

@@ -146,31 +146,55 @@ class TestFetchFundamentals:
 
 # ── Ticker normalisation + pre-run validation (fail fast) ─────────────────────
 
-from app.tools.market_data import normalize_ticker, validate_ticker
+from app.tools.market_data import (
+    is_valid_indian_ticker,
+    normalize_ticker,
+    validate_indian_ticker,
+    validate_ticker,
+)
 
 
 class TestNormalizeTicker:
     def test_bare_ticker_gets_nse_suffix(self):
         assert normalize_ticker("reliance") == "RELIANCE.NS"
+        assert validate_indian_ticker("  tcs ") == "TCS.NS"
+
+    def test_accepts_any_valid_nse_or_bse_symbol(self):
+        # Not restricted to a fixed list — supports &, -, and BSE scrip codes
+        assert validate_indian_ticker("M&M") == "M&M.NS"
+        assert validate_indian_ticker("BAJAJ-AUTO.NS") == "BAJAJ-AUTO.NS"
+        assert validate_indian_ticker("500325.BO") == "500325.BO"
 
     def test_ns_ticker_untouched(self):
         assert normalize_ticker("RELIANCE.NS") == "RELIANCE.NS"
 
     def test_bse_ticker_untouched(self):
-        assert normalize_ticker("BAJFINANCL.BO") == "BAJFINANCL.BO"
-
-    def test_ne_typo_becomes_ns(self):
-        assert normalize_ticker("RELIANCE.NE") == "RELIANCE.NS"
+        assert normalize_ticker("RELIANCE.BO") == "RELIANCE.BO"
 
     def test_empty_raises(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="empty"):
             normalize_ticker("   ")
 
     def test_unsupported_suffix_raises(self):
-        with pytest.raises(ValueError, match="Only .NS"):
+        with pytest.raises(ValueError, match="NSE \\(\\.NS\\) and BSE \\(\\.BO\\)"):
             normalize_ticker("AAPL.L")
-        with pytest.raises(ValueError, match="Only .NS"):
+        with pytest.raises(ValueError, match="NSE \\(\\.NS\\) and BSE \\(\\.BO\\)"):
             normalize_ticker("BABA.US")
+        with pytest.raises(ValueError, match="NSE \\(\\.NS\\) and BSE \\(\\.BO\\)"):
+            normalize_ticker("RELIANCE.NE")
+
+    def test_index_and_invalid_formats_raise(self):
+        for bad in ("^NSEI", ".NS", "RELIANCE..NS", "REL.IND.NS", "REL IANCE", "REL$NS"):
+            with pytest.raises(ValueError):
+                validate_indian_ticker(bad)
+            assert is_valid_indian_ticker(bad) is False
+
+    def test_is_valid_indian_ticker_helper(self):
+        assert is_valid_indian_ticker("RELIANCE") is True
+        assert is_valid_indian_ticker("RELIANCE.NS") is True
+        assert is_valid_indian_ticker("RELIANCE.BO") is True
+        assert is_valid_indian_ticker("AAPL.US") is False
+        assert is_valid_indian_ticker("") is False
 
 
 class TestValidateTicker:
@@ -300,8 +324,8 @@ class TestResearcherEvidenceCount:
     All network calls are mocked; no real API calls occur.
     """
 
-    def _run_researcher(self, ticker, info, with_edgar=True, edgar_responses=None):
-        """Helper: mock all three data sources and run the Researcher node."""
+    def _run_researcher(self, ticker, info):
+        """Helper: mock data sources and run the Researcher node."""
         from app.agents.researcher import run_researcher
         from app.graph.state import GraphState
 
@@ -312,53 +336,16 @@ class TestResearcherEvidenceCount:
         news_titles = [f"Breaking news about {ticker} number {i}" for i in range(10)]
         mock_feed = _make_feed_ns(news_titles)
 
-        if with_edgar and edgar_responses:
-            with (
-                patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker_obj),
-                patch("app.tools.news.feedparser.parse", return_value=mock_feed),
-                patch("app.tools.edgar.requests.get", side_effect=edgar_responses),
-            ):
-                state = GraphState(ticker=ticker)
-                return run_researcher(state)
-        else:
-            with (
-                patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker_obj),
-                patch("app.tools.news.feedparser.parse", return_value=mock_feed),
-            ):
-                state = GraphState(ticker=ticker)
-                return run_researcher(state)
+        with (
+            patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker_obj),
+            patch("app.tools.news.feedparser.parse", return_value=mock_feed),
+        ):
+            state = GraphState(ticker=ticker)
+            return run_researcher(state)
 
     def test_aapl_evidence_pack_has_at_least_8_items(self):
-        """AAPL must produce ≥ 8 evidence items (price + fundamentals + news + filing)."""
-        # Mock SEC EDGAR responses for AAPL
-        cik_resp = MagicMock()
-        cik_resp.text = "CIK=0000320193"
-        cik_resp.raise_for_status.return_value = None
-
-        submissions_resp = MagicMock()
-        submissions_resp.raise_for_status.return_value = None
-        submissions_resp.json.return_value = {
-            "filings": {
-                "recent": {
-                    "form":             ["10-K"],
-                    "accessionNumber":  ["0000320193-24-000001"],
-                    "primaryDocument":  ["aapl-20231230.htm"],
-                    "filingDate":       ["2024-11-01"],
-                }
-            }
-        }
-
-        doc_text = "<p>" + ("Apple reports record revenue. " * 200) + "</p>"
-        doc_resp = MagicMock()
-        doc_resp.text = doc_text
-        doc_resp.raise_for_status.return_value = None
-
-        result = self._run_researcher(
-            "AAPL",
-            _AAPL_INFO,
-            with_edgar=True,
-            edgar_responses=[cik_resp, submissions_resp, doc_resp],
-        )
+        """AAPL must produce >= 8 evidence items (price + fundamentals + news)."""
+        result = self._run_researcher("AAPL", _AAPL_INFO)
 
         pack = result["evidence_pack"]
         assert len(pack) >= 8, (
@@ -366,64 +353,29 @@ class TestResearcherEvidenceCount:
             f"fetch_errors: {result['fetch_errors']}"
         )
 
-    def test_aapl_has_price_fundamental_news_and_filing_evidence(self):
-        """AAPL pack must contain all four evidence types."""
-        cik_resp = MagicMock()
-        cik_resp.text = "CIK=0000320193"
-        cik_resp.raise_for_status.return_value = None
-
-        sub_resp = MagicMock()
-        sub_resp.raise_for_status.return_value = None
-        sub_resp.json.return_value = {
-            "filings": {
-                "recent": {
-                    "form":            ["10-K"],
-                    "accessionNumber": ["0000320193-24-000001"],
-                    "primaryDocument": ["aapl-20231230.htm"],
-                    "filingDate":      ["2024-11-01"],
-                }
-            }
-        }
-
-        doc_resp = MagicMock()
-        doc_resp.text = "<p>" + ("AAPL revenue grew significantly. " * 200) + "</p>"
-        doc_resp.raise_for_status.return_value = None
-
-        result = self._run_researcher(
-            "AAPL", _AAPL_INFO,
-            with_edgar=True,
-            edgar_responses=[cik_resp, sub_resp, doc_resp],
-        )
+    def test_aapl_has_price_fundamental_and_news_evidence(self):
+        """AAPL pack must contain price, fundamental, and news evidence types."""
+        result = self._run_researcher("AAPL", _AAPL_INFO)
 
         pack = result["evidence_pack"]
         types_present = {e.type for e in pack}
         assert "price"       in types_present
         assert "fundamental" in types_present
         assert "news"        in types_present
-        assert "filing"      in types_present
 
     def test_tcs_ns_evidence_pack_has_at_least_5_items(self):
-        """TCS.NS must produce ≥ 5 evidence items (EDGAR skipped gracefully)."""
-        result = self._run_researcher("TCS.NS", _TCS_INFO, with_edgar=False)
+        """TCS.NS must produce >= 5 evidence items."""
+        result = self._run_researcher("TCS.NS", _TCS_INFO)
 
         pack = result["evidence_pack"]
         assert len(pack) >= 5, (
-            f"TCS.NS evidence pack has {len(pack)} items — expected ≥ 5. "
+            f"TCS.NS evidence pack has {len(pack)} items — expected >= 5. "
             f"fetch_errors: {result['fetch_errors']}"
         )
 
-    def test_tcs_ns_edgar_error_recorded(self):
-        """EDGAR must be gracefully skipped for Indian tickers with the right message."""
-        result = self._run_researcher("TCS.NS", _TCS_INFO, with_edgar=False)
-
-        errors = result["fetch_errors"]
-        assert any(
-            "Indian" in e or ".NS" in e or "EDGAR" in e for e in errors
-        ), f"Expected EDGAR-skip error for TCS.NS, got: {errors}"
-
     def test_tcs_ns_has_price_and_fundamental_evidence(self):
-        """TCS.NS must have price and fundamental evidence despite no EDGAR."""
-        result = self._run_researcher("TCS.NS", _TCS_INFO, with_edgar=False)
+        """TCS.NS must have price and fundamental evidence."""
+        result = self._run_researcher("TCS.NS", _TCS_INFO)
 
         pack = result["evidence_pack"]
         types_present = {e.type for e in pack}
@@ -432,7 +384,7 @@ class TestResearcherEvidenceCount:
 
     def test_evidence_ids_are_sequential(self):
         """Evidence IDs must follow E1, E2, E3, … pattern."""
-        result = self._run_researcher("TCS.NS", _TCS_INFO, with_edgar=False)
+        result = self._run_researcher("TCS.NS", _TCS_INFO)
 
         pack = result["evidence_pack"]
         for i, ev in enumerate(pack, start=1):

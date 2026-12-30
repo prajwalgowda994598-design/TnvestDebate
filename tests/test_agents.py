@@ -27,6 +27,7 @@ from app.graph.state import (
     Evidence,
     GraphState,
     JudgeVerdict,
+    Rebuttal,
     SubScores,
 )
 
@@ -155,7 +156,8 @@ class TestRunOptimist:
 
     def test_rebuttal_pass_detected_when_bear_case_set(self):
         """When bear_case is set, agent name should be Optimist-Rebuttal."""
-        arg_with_rebuttal = _mock_argument(rebuttal="Bears overstate the debt risk (E2)")
+        rebuttal = Rebuttal(rebuttal="Bears overstate the debt risk (E2)")
+        original_claims = _mock_argument().claims
         state = _base_state(
             analyst_brief=_mock_brief(),
             bull_case=_mock_argument(),
@@ -163,11 +165,12 @@ class TestRunOptimist:
         )
 
         with patch("app.agents.optimist.reasoning_client", MagicMock()), \
-             patch("app.agents.optimist.call_structured", return_value=(arg_with_rebuttal, None)):
+             patch("app.agents.optimist.call_structured", return_value=(rebuttal, None)):
             result = run_optimist(state)
 
         assert result["trace"][0].agent == "Optimist-Rebuttal"
-        assert result["bull_case"].rebuttal is not None
+        assert result["bull_case"].claims == original_claims
+        assert result["bull_case"].rebuttal == rebuttal.rebuttal
 
     def test_records_error_on_llm_failure(self):
         state = _base_state(analyst_brief=_mock_brief())
@@ -202,7 +205,8 @@ class TestRunSkeptic:
 
     def test_rebuttal_pass_detected_when_bull_has_rebuttal(self):
         """bull_case.rebuttal set → Skeptic-Rebuttal pass."""
-        arg = _mock_argument(rebuttal="The growth rate is decelerating (E1)")
+        rebuttal = Rebuttal(rebuttal="The growth rate is decelerating (E1)")
+        original_claims = _mock_argument().claims
         state = _base_state(
             analyst_brief=_mock_brief(),
             bull_case=_mock_argument(rebuttal="Bears overstate risk (E2)"),
@@ -210,10 +214,12 @@ class TestRunSkeptic:
         )
 
         with patch("app.agents.skeptic.reasoning_client", MagicMock()), \
-             patch("app.agents.skeptic.call_structured", return_value=(arg, None)):
+             patch("app.agents.skeptic.call_structured", return_value=(rebuttal, None)):
             result = run_skeptic(state)
 
         assert result["trace"][0].agent == "Skeptic-Rebuttal"
+        assert result["bear_case"].claims == original_claims
+        assert result["bear_case"].rebuttal == rebuttal.rebuttal
 
     def test_records_error_on_llm_failure(self):
         state = _base_state(
@@ -324,8 +330,8 @@ class TestWorkflow:
         merged_brief = _mock_brief()
         bull_first    = _mock_argument()
         bear_first    = _mock_argument()
-        bull_rebuttal = _mock_argument(rebuttal="Bears overstate (E1)")
-        bear_rebuttal = _mock_argument(rebuttal="Bulls understate (E2)")
+        bull_rebuttal = Rebuttal(rebuttal="Bears overstate (E1)")
+        bear_rebuttal = Rebuttal(rebuttal="Bulls understate (E2)")
         verdict       = _mock_verdict()
 
         # Per-module queues so each module's call_structured drains its own list
@@ -368,7 +374,6 @@ class TestWorkflow:
 
         with patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker), \
              patch("app.tools.news.feedparser.parse", return_value=mock_feed), \
-             patch("app.tools.edgar.requests.get", side_effect=Exception("skip")), \
              patch("app.agents.researcher.fast_client",          None), \
              patch("app.agents.chart_reader.fast_client",        None), \
              patch("app.agents.fundamentals.reasoning_client",   MagicMock()), \
@@ -401,10 +406,9 @@ class TestWorkflow:
         assert final.verdict.verdict in {"BUY", "HOLD", "AVOID"}
         assert final.confidence is not None
         assert 0 <= final.confidence.score <= 100
-        # Phase 1 trace: Researcher + FundamentalsAnalyst + NewsAnalyst +
-        # SentimentAnalyst + ChartReader + Analyst + Optimist + Skeptic +
-        # OptRebuttal + SkepRebuttal + Judge + FactCheckGate + Confidence = 13
-        assert len(final.trace) >= 13
+        # Full trace: Researcher + specialists + Analyst + debate agents +
+        # CitationValidator + Judge + FactCheckGate + Confidence.
+        assert len(final.trace) >= 14
         agent_names = {t.agent for t in final.trace}
         assert "FundamentalsAnalyst" in agent_names
         assert "NewsAnalyst" in agent_names
@@ -470,8 +474,8 @@ class TestTraceOrdering:
         brief       = _mock_brief()
         bull_first  = _mock_argument()
         bear_first  = _mock_argument()
-        bull_rebut  = _mock_argument(rebuttal="Debt is well-covered by FCF (E2)")
-        bear_rebut  = _mock_argument(rebuttal="Growth rate decelerating vs peers (E1)")
+        bull_rebut  = Rebuttal(rebuttal="Debt is well-covered by FCF (E2)")
+        bear_rebut  = Rebuttal(rebuttal="Growth rate decelerating vs peers (E1)")
         verdict     = _mock_verdict()
 
         queue = [
@@ -486,12 +490,11 @@ class TestTraceOrdering:
             (verdict, None),     # Judge
         ]
 
-        def mock_cs(*args, **kwargs):
-            return queue.pop(0) if queue else (verdict, None)
+        from tests._mocks import typed_queue_mock
+        mock_cs = typed_queue_mock(queue, (verdict, None))
 
         with patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker), \
              patch("app.tools.news.feedparser.parse", return_value=mock_feed), \
-             patch("app.tools.edgar.requests.get", side_effect=Exception("skip")), \
              patch("app.agents.researcher.fast_client", None), \
              patch("app.agents.chart_reader.fast_client", None), \
              patch("app.agents.fundamentals.reasoning_client",   MagicMock()), \

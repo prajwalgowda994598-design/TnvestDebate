@@ -134,6 +134,7 @@ def _register_and_auth(client, email="analyst@x.com", password="pass12345") -> d
 
 
 class TestAnalyze:
+    @pytest.mark.usefixtures("auth_required")
     def test_requires_auth_by_default(self, client):
         """/analyze without a token returns 401 when REQUIRE_AUTH=true."""
         resp = client.post("/analyze", json={"ticker": "AAPL"})
@@ -152,11 +153,11 @@ class TestAnalyze:
         assert data["ticker"] == "RELIANCE.NS"
         assert "message" in data
 
+    @pytest.mark.usefixtures("auth_disabled")
     def test_rejects_empty_ticker(self, client):
         # Empty ticker check fires before auth; patch REQUIRE_AUTH off so we
         # test the validation logic independently of the token requirement.
-        with patch("app.api._REQUIRE_AUTH", False):
-            resp = client.post("/analyze", json={"ticker": ""})
+        resp = client.post("/analyze", json={"ticker": ""})
         assert resp.status_code == 400
 
     def test_normalises_ticker_to_uppercase(self, client):
@@ -305,6 +306,160 @@ class TestGetTrace:
         api_module._runs.pop("done-run-2", None)
 
 
+# ── GET /api/chart/{ticker} ───────────────────────────────────────────────────
+
+class TestChartEndpoint:
+    def test_requires_auth(self, client):
+        resp = client.get("/api/chart/RELIANCE.NS?range=3M&interval=1d")
+        assert resp.status_code == 401
+
+    def test_returns_mocked_ohlcv(self, client):
+        headers = _register_and_auth(client, "chart@x.com")
+        payload = {
+            "ticker": "RELIANCE.NS",
+            "range": "3M",
+            "interval": "1d",
+            "currency": "INR",
+            "fetched_at": "2026-12-09T10:00:00+00:00",
+            "delayed": True,
+            "intraday": False,
+            "data": [{
+                "time": "2026-12-09",
+                "open": 1280.0,
+                "high": 1290.0,
+                "low": 1275.0,
+                "close": 1284.0,
+                "volume": 1000000,
+            }],
+        }
+        with patch("app.api.fetch_chart_history", return_value=payload):
+            resp = client.get(
+                "/api/chart/reliance?range=3M&interval=1d",
+                headers=headers,
+            )
+        assert resp.status_code == 200
+        assert resp.json()["currency"] == "INR"
+        assert resp.json()["delayed"] is True
+        assert resp.json()["data"][0]["volume"] == 1000000
+
+    def test_rejects_bad_ticker(self, client):
+        headers = _register_and_auth(client, "chartbad@x.com")
+        resp = client.get("/api/chart/AAPL.L?range=3M&interval=1d", headers=headers)
+        assert resp.status_code == 400
+        assert ".NS" in resp.json()["detail"]
+
+    def test_failed_fetch_returns_503(self, client):
+        headers = _register_and_auth(client, "chartfail@x.com")
+        with patch(
+            "app.api.fetch_chart_history",
+            side_effect=RuntimeError("Exchange data source is unavailable"),
+        ):
+            resp = client.get("/api/chart/TCS.NS?range=1M&interval=1d", headers=headers)
+        assert resp.status_code == 503
+        assert "unavailable" in resp.json()["detail"]
+
+    def test_empty_fetch_returns_404(self, client):
+        headers = _register_and_auth(client, "chartempty@x.com")
+        with patch(
+            "app.api.fetch_chart_history",
+            side_effect=LookupError("No chart data was returned"),
+        ):
+            resp = client.get("/api/chart/NOPE.NS?range=3M&interval=1d", headers=headers)
+        assert resp.status_code == 404
+        assert "No chart data" in resp.json()["detail"]
+
+
+# ── GET /api/risk/{ticker} ────────────────────────────────────────────────────
+
+class TestRiskEndpoint:
+    @staticmethod
+    def _chart(n=120):
+        import random
+        rng, p, bars = random.Random(2), 100.0, []
+        for i in range(n):
+            p *= 1 + rng.gauss(0.0003, 0.012)
+            bars.append({"time": f"2026-01-{i % 28 + 1:02d}", "close": p})
+        return {"data": bars}
+
+    def test_requires_auth(self, client):
+        assert client.get("/api/risk/TCS.NS").status_code == 401
+
+    def test_returns_metrics(self, client):
+        headers = _register_and_auth(client, "risk@x.com")
+        with patch("app.api.fetch_chart_history", return_value=self._chart()), \
+             patch("app.api.fetch_fundamentals",
+                   return_value=({"Debt/Equity": 45.0, "Current Ratio": 2.0}, [])):
+            resp = client.get("/api/risk/tcs", headers=headers)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ticker"] == "TCS.NS"
+        assert body["debt_to_equity"] == 0.45
+        assert body["risk_level"] in {"low", "moderate", "high", "very_high"}
+
+    def test_short_history_is_422(self, client):
+        headers = _register_and_auth(client, "riskshort@x.com")
+        with patch("app.api.fetch_chart_history", return_value=self._chart(10)), \
+             patch("app.api.fetch_fundamentals", return_value=({}, [])):
+            resp = client.get("/api/risk/TCS.NS", headers=headers)
+        assert resp.status_code == 422
+
+    def test_upstream_failure_is_503(self, client):
+        headers = _register_and_auth(client, "riskfail@x.com")
+        with patch("app.api.fetch_chart_history", side_effect=RuntimeError("source unavailable")):
+            resp = client.get("/api/risk/TCS.NS", headers=headers)
+        assert resp.status_code == 503
+
+
+# ── GET /verification/{run_id} ────────────────────────────────────────────────
+
+class TestVerificationEndpoint:
+    def test_requires_auth(self, client):
+        assert client.get("/verification/any-run").status_code == 401
+
+    def test_returns_audit_for_run(self, client):
+        headers = _register_and_auth(client, "audit@x.com")
+        state = _mock_final_state(ticker="TCS.NS", run_id="audit-1")
+        with patch("app.api._load_state", return_value=state):
+            resp = client.get("/verification/audit-1", headers=headers)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["run_id"] == "audit-1" and body["ticker"] == "TCS.NS"
+        assert body["total_items"] == 1
+        assert body["summary"]["as_of_unknown"] == 1
+        assert body["sources"][0]["name"] == "yf"
+
+    def test_unknown_run_is_404(self, client):
+        headers = _register_and_auth(client, "audit404@x.com")
+        resp = client.get("/verification/nonexistent-run", headers=headers)
+        assert resp.status_code == 404
+
+
+# ── GET /api/debate/{run_id} ──────────────────────────────────────────────────
+
+class TestDebateReplayEndpoint:
+    def test_requires_auth(self, client):
+        assert client.get("/api/debate/any-run").status_code == 401
+
+    def test_returns_rounds_and_judge(self, client):
+        from app.graph.state import Argument
+        headers = _register_and_auth(client, "room@x.com")
+        state = _mock_final_state(ticker="TCS.NS", run_id="room-1").model_copy(update={
+            "bull_case": Argument(claims=["Margins (E1)"], rebuttal="Still true (E1)"),
+            "bear_case": Argument(claims=["Valuation (E1)"], rebuttal="Rich"),
+        })
+        with patch("app.api._load_state", return_value=state):
+            resp = client.get("/api/debate/room-1", headers=headers)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ticker"] == "TCS.NS"
+        assert [r["round"] for r in body["rounds"]] == [1, 2]
+        assert body["judge"]["verdict"] == "HOLD" and body["judge"]["confidence"] == 62
+
+    def test_unknown_run_is_404(self, client):
+        headers = _register_and_auth(client, "room404@x.com")
+        assert client.get("/api/debate/nonexistent-run", headers=headers).status_code == 404
+
+
 # ── GET /health ────────────────────────────────────────────────────────────────
 
 class TestHealth:
@@ -322,6 +477,28 @@ class TestStream:
     def test_returns_404_for_unknown_run(self, client):
         resp = client.get("/stream/unknown-run-id")
         assert resp.status_code == 404
+
+    def test_live_stream_closes_after_plain_string_done_event(self, client):
+        import asyncio
+        import app.api as api_module
+
+        run_id = "live-done-event-run"
+
+        async def consume_live_stream():
+            api_module._runs[run_id] = None
+            queue = asyncio.Queue()
+            queue.put_nowait(api_module._sse("done", "done"))
+            api_module._sse_queues[run_id] = queue
+
+            response = await api_module.stream(run_id)
+            return [chunk async for chunk in response.body_iterator]
+
+        try:
+            chunks = asyncio.run(asyncio.wait_for(consume_live_stream(), timeout=1))
+            assert chunks == [api_module._sse("done", "done")]
+        finally:
+            api_module._runs.pop(run_id, None)
+            api_module._sse_queues.pop(run_id, None)
 
     def test_sse_endpoint_returns_200_and_done(self, client):
         """
@@ -506,12 +683,22 @@ class TestTickerFailFast:
         assert elapsed < 10
 
     def test_rejects_bad_suffix_in_norm_step(self, client):
-        """Unsupported suffixes like .L are rejected by normalize_ticker."""
+        """Unsupported suffixes like .L, .US, or .NE are rejected by normalize_ticker."""
         with patch("app.api._REQUIRE_AUTH", False), \
              patch("app.api.debate_graph") as mock_graph:
             resp = client.post("/analyze", json={"ticker": "RIL.L"})
         assert resp.status_code == 400
-        assert "Only .NS" in resp.json()["detail"]
+        assert ".NS" in resp.json()["detail"] and ".BO" in resp.json()["detail"]
+        assert not mock_graph.invoke.called
+
+    def test_rejects_ne_typo_and_index_symbols(self, client):
+        """Only bare, .NS, and .BO symbols are accepted; .NE and ^NSEI are rejected."""
+        with patch("app.api._REQUIRE_AUTH", False), \
+             patch("app.api.debate_graph") as mock_graph:
+            r1 = client.post("/analyze", json={"ticker": "RELIANCE.NE"})
+            r2 = client.post("/analyze", json={"ticker": "^NSEI"})
+        assert r1.status_code == 400
+        assert r2.status_code == 400
         assert not mock_graph.invoke.called
 
     def test_validation_timeout_does_not_block_request(self, client):
@@ -558,22 +745,25 @@ class TestTickerFailFast:
         assert "unreachable" in detail
         assert "ticker not found" not in detail
 
-    def test_typo_suffix_ne_maps_to_ns(self, client):
-        """RELIANCE.NE (typo) normalises to RELIANCE.NS before validation."""
-        captured: dict = {}
+    def test_bare_and_bse_tickers_normalise_before_validation(self, client):
+        """RELIANCE -> RELIANCE.NS and RELIANCE.BO stays RELIANCE.BO."""
+        captured: list[str] = []
 
         def _capture(ticker):
-            captured["ticker"] = ticker
+            captured.append(ticker)
             return ([{"close": 100.0}], None)
 
         with patch("app.api.validate_ticker", side_effect=_capture), \
              patch("app.api._REQUIRE_AUTH", False), \
              patch("app.api.debate_graph") as mock_graph:
             mock_graph.invoke.return_value = _mock_final_state(ticker="RELIANCE.NS").model_dump()
-            resp = client.post("/analyze", json={"ticker": "RELIANCE.NE"})
+            r1 = client.post("/analyze", json={"ticker": "reliance"})
+            mock_graph.invoke.return_value = _mock_final_state(ticker="RELIANCE.BO").model_dump()
+            r2 = client.post("/analyze", json={"ticker": "reliance.bo"})
 
-        assert resp.status_code == 200
-        assert captured.get("ticker") == "RELIANCE.NS"
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert captured == ["RELIANCE.NS", "RELIANCE.BO"]
 
 
 # ── Phase 4: GET /verdict/{run_id} and GET /evidence/{run_id} ─────────────────

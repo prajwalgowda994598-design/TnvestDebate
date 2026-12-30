@@ -68,6 +68,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from dotenv import load_dotenv
 load_dotenv()
 
+# Backtests simulate different historical cutoffs per run; a per-ticker evidence
+# cache would leak one cutoff's data into the next.  Must be set before app imports.
+os.environ["DATA_CACHE_TTL_SEC"] = "0"
+
 import yfinance as yf
 
 log = logging.getLogger(__name__)

@@ -170,6 +170,8 @@ def _llm_cleanup(
         "exactly as written. Do not add commentary.\n\n"
         + "\n".join(f"- {t}" for t in titles)
     )
+    prompt_chars = len(prompt)
+    prompt_words_approx = len(prompt.split())
     try:
         t0 = time.perf_counter()
         resp = llm_client.chat.completions.create(
@@ -186,11 +188,40 @@ def _llm_cleanup(
         cleaned = [h for h in headlines if h["title"] in kept_titles]
         # If the LLM returned garbage (empty set), fall back to input
         if not cleaned:
+            elapsed = time.perf_counter() - t0
+            print(
+                f"[profile] News LLM cleanup: input={len(headlines)} "
+                f"output={len(headlines)} removed=0 elapsed={elapsed:.1f}s "
+                f"prompt_chars={prompt_chars} "
+                f"prompt_words_approx={prompt_words_approx} "
+                "fallback=empty"
+            )
             return headlines, "LLM cleanup returned empty list; using Python-deduped"
         elapsed = time.perf_counter() - t0
         print(f"[timing] News LLM cleanup: {elapsed:.1f}s")
+        print(
+            f"[profile] News LLM cleanup: input={len(headlines)} "
+            f"output={len(cleaned)} removed={len(headlines) - len(cleaned)} "
+            f"elapsed={elapsed:.1f}s prompt_chars={prompt_chars} "
+            f"prompt_words_approx={prompt_words_approx}"
+        )
         return cleaned, None
     except Exception as exc:
+        elapsed = time.perf_counter() - t0
+        print(
+            f"[profile] News LLM cleanup: input={len(headlines)} "
+            f"output={len(headlines)} removed=0 elapsed={elapsed:.1f}s "
+            f"prompt_chars={prompt_chars} "
+            f"prompt_words_approx={prompt_words_approx} "
+            "fallback=error"
+        )
+        log.warning(
+            "News LLM cleanup failed: input=%d output=%d removed=0 elapsed=%.1fs: %s",
+            len(headlines),
+            len(headlines),
+            elapsed,
+            exc,
+        )
         return headlines, f"LLM news cleanup failed: {exc}"
 
 

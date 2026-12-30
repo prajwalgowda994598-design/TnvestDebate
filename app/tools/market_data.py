@@ -20,6 +20,8 @@ from typing import Any, Optional
 
 import yfinance as yf
 
+from app.tools import smartapi_client
+
 log = logging.getLogger(__name__)
 
 # Fundamentals we want to surface; maps our label → yfinance info key
@@ -54,40 +56,74 @@ PRICE_HISTORY_DAYS = 365
 
 
 VALID_SUFFIXES = (".NS", ".BO")
-INVALID_SUFFIX = ".NE"  # common typo for .NS
+_INDIAN_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9&-]{0,29}$")
+
+
+def validate_indian_ticker(raw: str) -> str:
+    """
+    Validate and normalise an Indian NSE/BSE stock ticker.
+
+    Rules:
+    - Uppercase and strip whitespace
+    - Accept <SYMBOL>, <SYMBOL>.NS, or <SYMBOL>.BO (any valid NSE/BSE ticker)
+    - Auto-append ".NS" if there is no suffix
+    - Reject anything else (empty, index '^...', unsupported suffix like .US/.L/.NE,
+      multiple dots, or invalid characters) with a clear ValueError
+    """
+    if not isinstance(raw, str):
+        raise ValueError(
+            "Ticker must be a string (e.g. RELIANCE, RELIANCE.NS, or RELIANCE.BO)."
+        )
+
+    s = raw.strip().upper()
+    if not s:
+        raise ValueError(
+            "Ticker must not be empty. Enter an Indian NSE/BSE ticker "
+            "(e.g. RELIANCE, RELIANCE.NS, or RELIANCE.BO)."
+        )
+
+    if s.startswith("^"):
+        raise ValueError(
+            f"Invalid ticker '{s}'. Index symbols are not supported; enter an "
+            "Indian NSE/BSE ticker (e.g. RELIANCE, RELIANCE.NS, or RELIANCE.BO)."
+        )
+
+    if s.endswith(VALID_SUFFIXES):
+        base, suffix = s[:-3], s[-3:]
+        if not _INDIAN_SYMBOL_RE.match(base):
+            raise ValueError(
+                f"Invalid Indian ticker '{s}'. Expected a valid NSE/BSE symbol "
+                f"before {suffix} (e.g. RELIANCE.NS or RELIANCE.BO)."
+            )
+        return f"{base}{suffix}"
+
+    if "." in s:
+        raise ValueError(
+            f"Invalid ticker '{s}'. Only Indian NSE (.NS) and BSE (.BO) tickers "
+            "are supported (e.g. RELIANCE, RELIANCE.NS, or RELIANCE.BO)."
+        )
+
+    if not _INDIAN_SYMBOL_RE.match(s):
+        raise ValueError(
+            f"Invalid ticker '{s}'. Use an Indian NSE/BSE symbol with letters, "
+            "digits, '&', or '-' (e.g. RELIANCE, RELIANCE.NS, or RELIANCE.BO)."
+        )
+
+    return f"{s}.NS"
+
+
+def is_valid_indian_ticker(raw: str) -> bool:
+    """Return True if `raw` is a valid Indian NSE/BSE ticker input, else False."""
+    try:
+        validate_indian_ticker(raw)
+        return True
+    except ValueError:
+        return False
 
 
 def normalize_ticker(raw: str) -> str:
-    """
-    Normalize user input to a valid yfinance symbol for Indian markets.
-
-    Rules:
-    - Uppercase, strip whitespace
-    - If no suffix and not starting with ^, add ".NS"
-    - Treat ".NE" as typo for ".NS"
-    - Allow only ".NS" and ".BO" suffixes
-    - Reject other suffixes (e.g. ".L", ".TO", ".US") with ValueError
-    """
-    s = raw.strip().upper()
-    if not s:
-        raise ValueError("ticker must not be empty")
-
-    # Handle .NE typo
-    if s.endswith(INVALID_SUFFIX):
-        s = s[:-3] + ".NS"
-
-    # Already has a valid suffix
-    if s.endswith(VALID_SUFFIXES) or s.startswith("^"):
-        return s
-
-    # No suffix → default to NSE
-    if "." not in s:
-        return s + ".NS"
-
-    # Has a suffix but not .NS/.BO
-    raise ValueError(
-        f"Invalid ticker suffix. Only .NS (NSE) and .BO (BSE) are supported. Got: {s}"
-    )
+    """Normalise user input to a valid NSE (.NS) or BSE (.BO) yfinance symbol."""
+    return validate_indian_ticker(raw)
 
 
 # Calendar days of history used by the pre-run ticker validation.
@@ -154,6 +190,20 @@ def fetch_price_history(
     backoff_sec = 2
     end = date.today()
     start = end - timedelta(days=PRICE_HISTORY_DAYS)
+
+    # Optional primary source: only when SMARTAPI_* credentials are configured.
+    # Any failure falls through to yfinance below. yfinance's `end` is exclusive
+    # (no partial bar for today), so stop SmartAPI at yesterday to match.
+    if smartapi_client.is_configured():
+        sa_rows, sa_err = smartapi_client.fetch_daily_candles(
+            ticker, start, end - timedelta(days=1)
+        )
+        if sa_rows:
+            return sa_rows, None
+        log.warning(
+            "SmartAPI price history unavailable for %s (%s); using yfinance",
+            ticker, sa_err,
+        )
 
     t0 = time.perf_counter()
     for attempt in range(max_retries + 1):
@@ -223,9 +273,9 @@ def fetch_fundamentals(
 
 
 def get_currency(ticker: str) -> str:
-    """Best-effort: return the currency string or 'USD' as fallback."""
+    """Best-effort: return the currency string or 'INR' as fallback."""
     try:
         info = yf.Ticker(ticker).info
-        return info.get("currency") or "USD"
+        return info.get("currency") or "INR"
     except Exception:
-        return "USD"
+        return "INR"

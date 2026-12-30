@@ -30,6 +30,12 @@ httpx>=0.27.0             # async HTTP client used in tests + SSE
 PyJWT>=2.8.0
 google-auth>=2.29.0       # Google SSO id_token verification
 
+# ── Optional: Angel One SmartAPI price history (see .env.example) ─────────────
+# smartapi-python
+# pyotp
+# logzero             (imported by smartapi-python 1.5.x but not declared by it)
+# websocket-client    (possibly needed by the same package; install if an import error names it)
+
 # ── Fuzzy dedup (news headline deduplication) ─────────────────────────────────
 rapidfuzz>=3.9.3
 

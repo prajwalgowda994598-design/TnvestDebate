@@ -3,27 +3,30 @@ app/graph/workflow.py
 ---------------------
 LangGraph StateGraph for the InvestDebate pipeline.
 
-Phase 1 graph — sequential specialist analyst chain:
+Phase 1 graph — parallel specialist analyst fan-out:
 
   Researcher
-    → FundamentalsAnalyst   (price + fundamental evidence)
-    → NewsAnalyst           (news + filing evidence)
-    → SentimentAnalyst      (headlines only; honest about missing social data)
-    → ChartReader           (pure-Python indicators + optional LLM interpretation)
+    → Specialists (one node, four concurrent branches, merged in fixed order)
+        FundamentalsAnalyst   (price + fundamental evidence)
+        NewsAnalyst           (news + filing evidence)
+        SentimentAnalyst      (headlines only; honest about missing social data)
+        ChartReader           (pure-Python indicators + optional LLM interpretation)
     → Analyst (merge)       (synthesises all four briefs into one AnalystBrief)
     → Optimist → Skeptic
     → Optimist-Rebuttal → Skeptic-Rebuttal
-    → Judge
+    → CitationValidator → Judge
     → Fact-Check Gate ──► (failures?) ──► Retry Node ──► Judge
                        └─► (pass / max retries) ──► Confidence → END
 
-Sequential design
------------------
-The four specialist nodes run one after another in a straight LangGraph edge
-chain.  LangGraph's StateGraph is synchronous — true node parallelism would
-require the async graph API (LangGraph 0.2+) and significantly more complexity.
-Sequential execution is correct and simpler; each specialist node is also faster
-than the old monolithic Analyst because it focuses on a smaller slice of evidence.
+Parallel specialists
+--------------------
+The four specialists read disjoint slices of the Evidence Pack and are
+independent of each other, so they run concurrently in a thread pool inside a
+single `specialists` node.  A wrapper node (rather than LangGraph fan-out edges)
+is used because every node returns `trace: state.trace + [...]` and the state
+has no reducers — concurrent writes to the same key would raise
+InvalidUpdateError.  Results are merged in a fixed order (Fundamentals, News,
+Sentiment, ChartReader) so the trace is deterministic.
 
 Failed specialist branches are recorded in trace and fetch_errors but do NOT
 abort the pipeline.  The Analyst merge node synthesises whatever is available,
@@ -32,13 +35,17 @@ falling back to raw evidence if all specialist branches failed.
 Retry logic
 -----------
 Same as before: FactCheckGate → RetryCoordinator → Judge (max MAX_RETRIES).
-After max retries, confidence is computed with a penalty.
+The CitationValidator removes ungrounded debate claims before Judge and retains
+their failures for confidence scoring. After max retries, confidence is computed with a penalty.
 If verdict is None (all LLM calls failed), run_failed is set True.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -53,13 +60,84 @@ from app.agents.optimist import run_optimist
 from app.agents.researcher import run_researcher
 from app.agents.sentiment import run_sentiment_analyst
 from app.agents.skeptic import run_skeptic
-from app.graph.state import AgentCall, GraphState
+from app.graph.state import AgentCall, Argument, GraphState
 from app.verify.confidence import compute_confidence
-from app.verify.fact_check import run_fact_check
+from app.verify.fact_check import FactCheckResult, run_fact_check, validate_text
 
 log = logging.getLogger(__name__)
 
-MAX_RETRIES = 2
+MAX_RETRIES = max(0, int(os.getenv("FACTCHECK_MAX_RETRIES", "0")))
+
+
+# ── Parallel specialist node ───────────────────────────────────────────────────
+
+_SPECIALISTS = (
+    run_fundamentals_analyst,
+    run_news_analyst,
+    run_sentiment_analyst,
+    run_chart_reader,
+)
+_SPECIALIST_NAMES = (
+    "FundamentalsAnalyst",
+    "NewsAnalyst",
+    "SentimentAnalyst",
+    "ChartReader",
+)
+
+
+def run_specialists(state: GraphState) -> dict:
+    """
+    Run the four specialist agents concurrently and merge their updates.
+
+    Each specialist returns a partial update built from the same input state, so
+    list/dict keys are merged by taking only what each branch added:
+      trace / fetch_errors → appended in specialist order
+      reachable_sources    → dict-merged
+      everything else      → written by exactly one specialist
+    """
+    t0 = time.perf_counter()
+    with ThreadPoolExecutor(
+        max_workers=len(_SPECIALISTS), thread_name_prefix="specialist"
+    ) as pool:
+        futures = [pool.submit(fn, state) for fn in _SPECIALISTS]
+
+    n_trace = len(state.trace)
+    n_errors = len(state.fetch_errors)
+    merged: dict = {
+        "trace": list(state.trace),
+        "fetch_errors": list(state.fetch_errors),
+        "reachable_sources": dict(state.reachable_sources),
+    }
+    for specialist_name, future in zip(_SPECIALIST_NAMES, futures):
+        try:
+            result = future.result()
+        except Exception as exc:
+            error = f"{specialist_name}: specialist failed: {exc}"
+            log.warning(error)
+            merged["fetch_errors"].append(error)
+            merged["trace"].append(
+                AgentCall(
+                    agent=specialist_name,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    input_summary=f"ticker={state.ticker}",
+                    output_summary=f"FAILED: {exc}",
+                )
+            )
+            continue
+
+        for key, value in result.items():
+            if key == "trace":
+                merged["trace"].extend(value[n_trace:])
+            elif key == "fetch_errors":
+                merged["fetch_errors"].extend(value[n_errors:])
+            elif key == "reachable_sources":
+                merged["reachable_sources"].update(value)
+            else:
+                merged[key] = value
+
+    elapsed = time.perf_counter() - t0
+    print(f"[TIMING] Specialists (parallel): {elapsed:.1f}s")
+    return merged
 
 
 # ── Rebuttal wrapper nodes ─────────────────────────────────────────────────────
@@ -74,6 +152,96 @@ def run_skeptic_rebuttal(state: GraphState) -> dict:
     return run_skeptic(state)
 
 
+# ── Citation validation node ───────────────────────────────────────────────────
+
+def run_citation_validator(state: GraphState) -> dict:
+    """Remove unsupported debate claims before they reach the Judge."""
+    evidence_index = {
+        evidence.id: evidence.value_or_text for evidence in state.evidence_pack
+    }
+    checked = FactCheckResult()
+    removed_claims = 0
+    removed_rebuttals = 0
+
+    def filter_argument(
+        argument: Argument | None,
+        agent: str,
+    ) -> Argument | None:
+        nonlocal removed_claims, removed_rebuttals
+        if argument is None:
+            return None
+
+        valid_claims = []
+        for index, claim in enumerate(argument.claims, 1):
+            check = validate_text(
+                claim,
+                f"{agent} claim {index}",
+                evidence_index,
+                require_citation=True,
+            )
+            checked.merge(check)
+            if check.failures:
+                removed_claims += 1
+            else:
+                valid_claims.append(claim)
+
+        rebuttal = argument.rebuttal
+        if rebuttal:
+            check = validate_text(
+                rebuttal,
+                f"{agent} rebuttal",
+                evidence_index,
+                require_citation=True,
+            )
+            checked.merge(check)
+            if check.failures:
+                rebuttal = None
+                removed_rebuttals += 1
+
+        return argument.model_copy(
+            update={"claims": valid_claims, "rebuttal": rebuttal}
+        )
+
+    bull_case = filter_argument(state.bull_case, "Optimist")
+    bear_case = filter_argument(state.bear_case, "Skeptic")
+    failures = state.citation_validation_failures + checked.failures
+    trace_entry = AgentCall(
+        agent="CitationValidator",
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        input_summary=f"evidence_items={len(state.evidence_pack)}",
+        output_summary=(
+            f"citations_checked={checked.total_citations}, "
+            f"failures={len(checked.failures)}, "
+            f"claims_removed={removed_claims}, "
+            f"rebuttals_removed={removed_rebuttals}"
+        ),
+        fact_check_failures=checked.failures,
+    )
+    return {
+        "bull_case": bull_case,
+        "bear_case": bear_case,
+        "citation_validation_failures": failures,
+        "citation_validation_total": (
+            state.citation_validation_total + checked.total_citations
+        ),
+        "citation_validation_passed": (
+            state.citation_validation_passed + checked.passed_citations
+        ),
+        "trace": state.trace + [trace_entry],
+    }
+
+
+def _fact_check_final_output(state: GraphState) -> FactCheckResult:
+    """Combine pre-Judge debate checks with the Judge's final citations."""
+    result = FactCheckResult(
+        failures=list(state.citation_validation_failures),
+        total_citations=state.citation_validation_total,
+        passed_citations=state.citation_validation_passed,
+    )
+    result.merge(run_fact_check(state, include_debate=False))
+    return result
+
+
 # ── Fact-Check Gate node ───────────────────────────────────────────────────────
 
 def run_fact_check_gate(state: GraphState) -> dict:
@@ -82,7 +250,7 @@ def run_fact_check_gate(state: GraphState) -> dict:
     Does NOT call any LLM.
     """
     timestamp = datetime.now(timezone.utc).isoformat()
-    fc_result = run_fact_check(state)
+    fc_result = _fact_check_final_output(state)
 
     pass_rate = fc_result.pass_rate
     pass_rate_str = "N/A" if pass_rate is None else f"{pass_rate:.2f}"
@@ -220,15 +388,19 @@ def run_confidence(state: GraphState) -> dict:
             "trace":               state.trace + [trace_entry],
         }
 
-    fc_result = run_fact_check(state)
+    fc_result = _fact_check_final_output(state)
 
-    if fc_result.failures and state.retry_count >= MAX_RETRIES:
-        stripped = list(fc_result.failures)
+    if fc_result.failures:
         errors.append(
-            f"Confidence: {len(stripped)} unverifiable claim(s) stripped after "
-            f"{MAX_RETRIES} retries: " + "; ".join(stripped[:3])
+            f"Confidence: {len(fc_result.failures)} unverifiable citation(s) "
+            f"remain after {state.retry_count} Judge retries: "
+            + "; ".join(fc_result.failures[:3])
         )
-        log.warning("Stripping %d unverifiable claims after max retries", len(stripped))
+        log.warning(
+            "%d unverifiable citations remain after %d Judge retries",
+            len(fc_result.failures),
+            state.retry_count,
+        )
 
     # Collect agents that failed during this run
     failed_agents = [
@@ -266,14 +438,18 @@ def run_confidence(state: GraphState) -> dict:
 # ── Conditional edge: gate routing ────────────────────────────────────────────
 
 def _gate_routing(state: GraphState) -> Literal["retry", "confidence"]:
-    has_failures  = bool(state.fact_check_failures)
     retries_left  = state.retry_count < MAX_RETRIES
+    judge_has_failures = any(
+        failure.startswith("Judge ") for failure in state.fact_check_failures
+    )
 
     # Do NOT retry if the Judge produced no verdict — this means the LLM is
     # down (rate-limited / 429).  Retrying just wastes more API calls.
     judge_failed = state.verdict is None
 
-    if has_failures and retries_left and not judge_failed:
+    # A Judge retry cannot repair invalid citations in the Optimist/Skeptic
+    # outputs, so only retry when the Judge's own output failed verification.
+    if judge_has_failures and retries_left and not judge_failed:
         return "retry"
     return "confidence"
 
@@ -286,11 +462,8 @@ def build_graph() -> StateGraph:
     # Researcher
     graph.add_node("researcher",            run_researcher)
 
-    # Specialist chain: four nodes run sequentially, each writing a different state key
-    graph.add_node("fundamentals_analyst",  run_fundamentals_analyst)
-    graph.add_node("news_analyst",          run_news_analyst)
-    graph.add_node("sentiment_analyst",     run_sentiment_analyst)
-    graph.add_node("chart_reader",          run_chart_reader)
+    # Specialists: Fundamentals, News, Sentiment, ChartReader run concurrently
+    graph.add_node("specialists",           run_specialists)
 
     # Merge: synthesise specialist briefs into AnalystBrief
     graph.add_node("analyst",              run_analyst)
@@ -300,6 +473,7 @@ def build_graph() -> StateGraph:
     graph.add_node("skeptic",              run_skeptic)
     graph.add_node("optimist_rebuttal",    run_optimist_rebuttal)
     graph.add_node("skeptic_rebuttal",     run_skeptic_rebuttal)
+    graph.add_node("citation_validator",   run_citation_validator)
     graph.add_node("judge",                run_judge)
 
     # Verification
@@ -309,22 +483,18 @@ def build_graph() -> StateGraph:
 
     # ── Edges ──────────────────────────────────────────────────────────────────
 
-    # Researcher → specialist chain (sequential)
+    # Researcher → specialists (parallel) → merge
     graph.set_entry_point("researcher")
-    graph.add_edge("researcher",           "fundamentals_analyst")
-    graph.add_edge("fundamentals_analyst", "news_analyst")
-    graph.add_edge("news_analyst",         "sentiment_analyst")
-    graph.add_edge("sentiment_analyst",    "chart_reader")
-
-    # Specialist chain → merge
-    graph.add_edge("chart_reader",         "analyst")
+    graph.add_edge("researcher",           "specialists")
+    graph.add_edge("specialists",          "analyst")
 
     # Debate pipeline
     graph.add_edge("analyst",              "optimist")
     graph.add_edge("optimist",             "skeptic")
     graph.add_edge("skeptic",              "optimist_rebuttal")
     graph.add_edge("optimist_rebuttal",    "skeptic_rebuttal")
-    graph.add_edge("skeptic_rebuttal",     "judge")
+    graph.add_edge("skeptic_rebuttal",     "citation_validator")
+    graph.add_edge("citation_validator",   "judge")
     graph.add_edge("judge",                "fact_check_gate")
 
     # Conditional: retry loop or terminal
@@ -357,16 +527,14 @@ def build_simple_graph() -> StateGraph:
 
     Node order reflected in the trace:
       Researcher → FundamentalsAnalyst → NewsAnalyst → SentimentAnalyst
-      → ChartReader → Analyst → Optimist → Skeptic
+      → ChartReader (all four from the parallel specialists node)
+      → Analyst → Optimist → Skeptic
       → Optimist-Rebuttal → Skeptic-Rebuttal → Judge → END
     """
     graph = StateGraph(GraphState)
 
     graph.add_node("researcher",           run_researcher)
-    graph.add_node("fundamentals_analyst", run_fundamentals_analyst)
-    graph.add_node("news_analyst",         run_news_analyst)
-    graph.add_node("sentiment_analyst",    run_sentiment_analyst)
-    graph.add_node("chart_reader",         run_chart_reader)
+    graph.add_node("specialists",          run_specialists)
     graph.add_node("analyst",             run_analyst)
     graph.add_node("optimist",            run_optimist)
     graph.add_node("skeptic",             run_skeptic)
@@ -375,11 +543,8 @@ def build_simple_graph() -> StateGraph:
     graph.add_node("judge",               run_judge)
 
     graph.set_entry_point("researcher")
-    graph.add_edge("researcher",           "fundamentals_analyst")
-    graph.add_edge("fundamentals_analyst", "news_analyst")
-    graph.add_edge("news_analyst",         "sentiment_analyst")
-    graph.add_edge("sentiment_analyst",    "chart_reader")
-    graph.add_edge("chart_reader",         "analyst")
+    graph.add_edge("researcher",           "specialists")
+    graph.add_edge("specialists",          "analyst")
     graph.add_edge("analyst",             "optimist")
     graph.add_edge("optimist",            "skeptic")
     graph.add_edge("skeptic",             "optimist_rebuttal")

@@ -147,6 +147,33 @@ class TestFetchHeadlines:
         assert len(headlines) > 0
         assert any("LLM" in e or "failed" in e.lower() for e in errors)
 
+    def test_logs_llm_cleanup_headline_counts(self, capsys):
+        titles = [
+            "Apple earnings rose",
+            "Tesla unveils a new model",
+            "Fed holds interest rates",
+        ]
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.return_value = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="Apple earnings rose")
+                )
+            ]
+        )
+
+        with patch("app.tools.news.feedparser.parse", return_value=_make_feed(titles)):
+            headlines, errors = fetch_headlines(
+                "AAPL", llm_client=mock_client, llm_model="some-model"
+            )
+
+        assert [headline["title"] for headline in headlines] == ["Apple earnings rose"]
+        assert errors == []
+        output = capsys.readouterr().out
+        assert "input=3 output=1 removed=2" in output
+        assert "prompt_chars=" in output
+        assert "prompt_words_approx=" in output
+
     def test_uses_us_query_for_us_ticker_and_india_query_for_ns_ticker(self):
         from app.tools.news import _build_rss_url
 

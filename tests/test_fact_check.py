@@ -550,8 +550,9 @@ class TestFactCheckGateRouting:
         merged = GraphState(**{**state.model_dump(), **updates})
         assert _gate_routing(merged) == "confidence"
 
-    def test_bad_state_routes_to_retry(self):
-        from app.graph.workflow import _gate_routing, run_fact_check_gate
+    def test_bad_judge_output_routes_to_retry_when_enabled(self, monkeypatch):
+        from app.graph import workflow
+        monkeypatch.setattr(workflow, "MAX_RETRIES", 1)
         state = self._make_clean_state()
         # Inject a fake evidence ID into the verdict
         bad_verdict = JudgeVerdict(
@@ -565,10 +566,73 @@ class TestFactCheckGateRouting:
             ),
         )
         bad_state = GraphState(**{**state.model_dump(), "verdict": bad_verdict})
-        updates = run_fact_check_gate(bad_state)
+        updates = workflow.run_fact_check_gate(bad_state)
         merged = GraphState(**{**bad_state.model_dump(), **updates})
-        # Should route to retry since retry_count=0 < MAX_RETRIES=2
-        assert _gate_routing(merged) == "retry"
+        assert workflow._gate_routing(merged) == "retry"
+
+    def test_bad_agent_claim_does_not_retry_judge(self, monkeypatch):
+        from app.graph import workflow
+        monkeypatch.setattr(workflow, "MAX_RETRIES", 1)
+        state = self._make_clean_state()
+        bad_bull = Argument(claims=["P/E is 999.0 (E1)"])
+        state = GraphState(**{**state.model_dump(), "bull_case": bad_bull})
+        validation = workflow.run_citation_validator(state)
+        validated = GraphState(**{**state.model_dump(), **validation})
+        updates = workflow.run_fact_check_gate(validated)
+        merged = GraphState(**{**validated.model_dump(), **updates})
+        assert any(failure.startswith("Optimist ") for failure in merged.fact_check_failures)
+        assert workflow._gate_routing(merged) == "confidence"
+
+    def test_citation_validator_filters_bad_claims_and_keeps_failures_in_confidence(self):
+        from app.graph.workflow import run_citation_validator, run_confidence
+
+        state = GraphState(
+            ticker="INFY.NS",
+            evidence_pack=[_ev("E7", 14.42743)],
+            bull_case=Argument(
+                claims=[
+                    "P/E is 14.43 (E7)",
+                    "P/E is 8.567 (E7)",
+                ]
+            ),
+            bear_case=Argument(
+                claims=[
+                    "P/E is 14.427 (E7)",
+                    "Competitive pressure is material",
+                ],
+                rebuttal="The multiple is only 1.974 (E7)",
+            ),
+        )
+
+        updates = run_citation_validator(state)
+        assert updates["bull_case"].claims == ["P/E is 14.43 (E7)"]
+        assert updates["bear_case"].claims == ["P/E is 14.427 (E7)"]
+        assert updates["bear_case"].rebuttal is None
+        assert len(updates["citation_validation_failures"]) == 3
+        assert any("8.567" in failure for failure in updates["citation_validation_failures"])
+        assert any("no evidence citation" in failure for failure in updates["citation_validation_failures"])
+
+        verdict = JudgeVerdict(
+            verdict="HOLD",
+            reasoning="Insufficient validated debate evidence.",
+            bull_points=["Bull point (E7)", "Bull point (E7)", "Bull point (E7)"],
+            bear_points=["Bear point (E7)", "Bear point (E7)", "Bear point (E7)"],
+            key_risks=["Risk (E7)"],
+            sub_scores=SubScores(),
+        )
+        validated_state = GraphState(
+            **{
+                **state.model_dump(),
+                **updates,
+                "verdict": verdict,
+            }
+        )
+        confidence_updates = run_confidence(validated_state)
+        assert confidence_updates["confidence"].fact_check_pass_rate < 1.0
+        assert any(
+            "unverifiable citation(s)" in error
+            for error in confidence_updates["fetch_errors"]
+        )
 
     def test_max_retries_exhausted_routes_to_confidence(self):
         from app.graph.workflow import MAX_RETRIES, _gate_routing
@@ -580,6 +644,27 @@ class TestFactCheckGateRouting:
             retry_count=MAX_RETRIES,
         )
         assert _gate_routing(state) == "confidence"
+
+    def test_confidence_reports_unverified_citations_without_claiming_they_were_stripped(
+        self, monkeypatch
+    ):
+        from app.graph import workflow
+        monkeypatch.setattr(workflow, "MAX_RETRIES", 0)
+        state = self._make_clean_state()
+        state = GraphState(
+            **{
+                **state.model_dump(),
+                "bull_case": Argument(claims=["P/E is 999.0 (E1)"]),
+            }
+        )
+        validation = workflow.run_citation_validator(state)
+        state = GraphState(**{**state.model_dump(), **validation})
+
+        updates = workflow.run_confidence(state)
+        errors = updates["fetch_errors"]
+        warning = next(error for error in errors if "unverifiable citation(s)" in error)
+        assert "remain" in warning
+        assert "stripped" not in warning
 
 
 # ── New tests: confidence fixes (all 6 items) ─────────────────────────────────
@@ -801,3 +886,62 @@ class TestConfidenceFixes:
         pattern = re.compile(r"^fundamental '([^']+)' not available for (.+)$")
         for e in errors:
             assert pattern.match(e), f"Pattern mismatch: {e!r}"
+
+
+# ── Unit mismatch & Nifty alpha signal agreement ──────────────────────────────
+
+class TestUnitMismatchAndNiftyAlpha:
+    def test_unit_mismatch_lakh_crore_vs_raw_inr_caught(self):
+        """
+        If evidence stores raw INR (e.g. 18.5e12) and a claim quotes 18.5 lakh crore
+        without matching the stored number, the fact-check gate must flag it.
+        """
+        from app.graph.state import Argument, GraphState
+        from app.verify.fact_check import run_fact_check
+
+        ev = Evidence(
+            id="E1",
+            type="fundamental",
+            source="yfinance",
+            date=date.today(),
+            value_or_text=18_500_000_000_000.0,
+            unit="INR",
+            description="Market Cap",
+        )
+        bull = Argument(
+            claims=["Market cap is 18.5 lakh crore (E1)."],
+            summary="Strong large-cap.",
+        )
+        state = GraphState(ticker="RELIANCE.NS", evidence_pack=[ev], bull_case=bull)
+        result = run_fact_check(state)
+        assert len(result.failures) >= 1
+
+    def test_nifty_alpha_bullish_and_bearish_in_signal_agreement(self):
+        from app.graph.state import GraphState, JudgeVerdict, SubScores
+        from app.verify.confidence import _signal_agreement
+
+        verdict = JudgeVerdict(
+            verdict="BUY",
+            reasoning="r",
+            bull_points=["a (E1)", "b (E1)", "c (E1)"],
+            bear_points=["x (E1)", "y (E1)", "z (E1)"],
+            key_risks=["r (E1)"],
+            sub_scores=SubScores(fundamentals=8.0, growth=7.0, valuation=6.0, sentiment=6.0, technicals=None),
+        )
+        fund_ev = Evidence(id="E1", type="fundamental", source="yf", date=date.today(), value_or_text=25.0, description="P/E")
+        news_ev = Evidence(id="E2", type="news", source="rss", date=date.today(), value_or_text="Headline", description="")
+
+        # Alpha > +2% -> bullish, agrees with bullish fundamentals (8.0) & sentiment (6.0) -> 1.0
+        nifty_bull = Evidence(id="E3", type="price", source="nse_bse", date=date.today(), value_or_text=4.5, unit="%", description="3M Nifty 50 alpha")
+        s_bull = GraphState(ticker="TCS.NS", evidence_pack=[fund_ev, news_ev, nifty_bull], verdict=verdict)
+        assert _signal_agreement(s_bull) == pytest.approx(1.0)
+
+        # Alpha < -2% -> bearish, disagrees with bullish fundamentals/sentiment -> 0.0
+        nifty_bear = Evidence(id="E3", type="price", source="nse_bse", date=date.today(), value_or_text=-3.5, unit="%", description="3M Nifty 50 alpha")
+        s_bear = GraphState(ticker="TCS.NS", evidence_pack=[fund_ev, news_ev, nifty_bear], verdict=verdict)
+        assert _signal_agreement(s_bear) == pytest.approx(0.0)
+
+        # Alpha in [-2%, +2%] -> neutral -> does not break bullish agreement (1.0)
+        nifty_neut = Evidence(id="E3", type="price", source="nse_bse", date=date.today(), value_or_text=1.0, unit="%", description="3M Nifty 50 alpha")
+        s_neut = GraphState(ticker="TCS.NS", evidence_pack=[fund_ev, news_ev, nifty_neut], verdict=verdict)
+        assert _signal_agreement(s_neut) == pytest.approx(1.0)

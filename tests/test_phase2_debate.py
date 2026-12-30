@@ -33,6 +33,7 @@ from app.graph.state import (
     GraphState,
     JudgeVerdict,
     NewsBrief,
+    Rebuttal,
     SentimentBrief,
     SubScores,
 )
@@ -346,10 +347,10 @@ class TestOptimistEvidenceCitations:
 
     def test_run_optimist_rebuttal_pass_sets_rebuttal(self):
         """When bear_case is set, the Optimist-Rebuttal pass populates rebuttal."""
-        bull_with_rebuttal = Argument(
-            claims=_mock_bull_case_with_5_ids().claims,
+        rebuttal = Rebuttal(
             rebuttal="Debt risk overstated — FCF covers obligations comfortably (E5, E8)",
         )
+        original_claims = _mock_bull_case_with_5_ids().claims
         state = _base_state(
             analyst_brief=_mock_analyst_brief_with_ids(),
             bull_case=_mock_bull_case_with_5_ids(),
@@ -357,15 +358,44 @@ class TestOptimistEvidenceCitations:
         )
 
         with patch("app.agents.optimist.reasoning_client", MagicMock()), \
-             patch("app.agents.optimist.call_structured", return_value=(bull_with_rebuttal, None)):
+             patch("app.agents.optimist.call_structured", return_value=(rebuttal, None)):
             result = run_optimist(state)
 
         assert result["trace"][0].agent == "Optimist-Rebuttal"
-        assert result["bull_case"].rebuttal is not None
+        assert result["bull_case"].claims == original_claims
+        assert result["bull_case"].rebuttal == rebuttal.rebuttal
         # Rebuttal must cite at least one evidence ID
         assert _ID_RE.search(result["bull_case"].rebuttal), (
             "Optimist rebuttal does not cite any evidence ID"
         )
+
+    def test_rebuttal_uses_small_evidence_subset_and_rebuttal_schema(self):
+        state = _base_state(
+            analyst_brief=_mock_analyst_brief_with_ids(),
+            bull_case=_mock_bull_case_with_5_ids(),
+            bear_case=_mock_bear_case_with_5_ids(),
+            evidence_pack=_make_rich_evidence() + [
+                Evidence(
+                    id="E13", type="fundamental", source="test",
+                    date=date(2024, 6, 1), value_or_text=999.0,
+                    description="Unreferenced metric",
+                )
+            ],
+        )
+        captured = {}
+
+        def _mock_call(client, model, system_prompt, user_prompt, response_model, **kw):
+            captured["user_prompt"] = user_prompt
+            captured["response_model"] = response_model
+            return Rebuttal(rebuttal="The cited margin supports the bull case (E6)"), None
+
+        with patch("app.agents.optimist.reasoning_client", MagicMock()), \
+             patch("app.agents.optimist.call_structured", side_effect=_mock_call):
+            run_optimist(state)
+
+        assert captured["response_model"] is Rebuttal
+        assert "E13" not in captured["user_prompt"]
+        assert "Return only the rebuttal field" in captured["user_prompt"]
 
     def test_every_bull_claim_cites_at_least_one_id(self):
         bull = _mock_bull_case_with_5_ids()
@@ -417,10 +447,10 @@ class TestSkepticEvidenceCitations:
 
     def test_run_skeptic_rebuttal_pass_sets_rebuttal(self):
         """When bull_case.rebuttal is set, the Skeptic-Rebuttal pass fires."""
-        bear_with_rebuttal = Argument(
-            claims=_mock_bear_case_with_5_ids().claims,
+        rebuttal = Rebuttal(
             rebuttal="Growth deceleration is structural, not cyclical — 5% on $400B base is slowing (E5, E7)",
         )
+        original_claims = _mock_bear_case_with_5_ids().claims
         state = _base_state(
             analyst_brief=_mock_analyst_brief_with_ids(),
             bull_case=Argument(
@@ -431,11 +461,12 @@ class TestSkepticEvidenceCitations:
         )
 
         with patch("app.agents.skeptic.reasoning_client", MagicMock()), \
-             patch("app.agents.skeptic.call_structured", return_value=(bear_with_rebuttal, None)):
+             patch("app.agents.skeptic.call_structured", return_value=(rebuttal, None)):
             result = run_skeptic(state)
 
         assert result["trace"][0].agent == "Skeptic-Rebuttal"
         assert result["bear_case"].rebuttal is not None
+        assert result["bear_case"].claims == original_claims
         assert _ID_RE.search(result["bear_case"].rebuttal), (
             "Skeptic rebuttal does not cite any evidence ID"
         )
@@ -526,6 +557,34 @@ class TestJudgeVerdict:
         assert len(verdict.bull_points) == 3
         assert len(verdict.bear_points) == 3
         assert 1 <= len(verdict.key_risks) <= 3
+
+    def test_judge_prompt_contains_only_cited_evidence(self):
+        state = _base_state(
+            analyst_brief=_mock_analyst_brief_with_ids(),
+            bull_case=_mock_bull_case_with_5_ids(),
+            bear_case=_mock_bear_case_with_5_ids(),
+            evidence_pack=_make_rich_evidence() + [
+                Evidence(
+                    id="E13", type="fundamental", source="test",
+                    date=date(2024, 6, 1), value_or_text=999.0,
+                    description="Unreferenced metric",
+                )
+            ],
+        )
+        captured = {}
+
+        def _mock_call(client, model, system_prompt, user_prompt, response_model, **kw):
+            captured["system_prompt"] = system_prompt
+            captured["user_prompt"] = user_prompt
+            return _mock_verdict(), None
+
+        with patch("app.agents.judge.reasoning_client", MagicMock()), \
+             patch("app.agents.judge.call_structured", side_effect=_mock_call):
+            run_judge(state)
+
+        assert "E13" not in captured["user_prompt"]
+        assert "E4 Trailing P/E=28.5" in captured["user_prompt"]
+        assert "value for its cited evidence ID" in captured["system_prompt"]
 
     def test_run_judge_records_error_on_llm_failure(self):
         state = _base_state(
@@ -657,7 +716,8 @@ class TestFullDebateWorkflow:
 
     Runs the compiled LangGraph debate_graph with every LLM call mocked.
     Verifies the entire state machine flows correctly from Researcher →
-    Specialist chain → Analyst → Optimist → Skeptic → Rebuttals → Judge →
+    Specialist chain → Analyst → Optimist → Skeptic → Rebuttals →
+    CitationValidator → Judge →
     FactCheckGate → Confidence.
     """
 
@@ -727,14 +787,8 @@ class TestFullDebateWorkflow:
         brief = _mock_analyst_brief_with_ids()
         bull_first = _mock_bull_case_with_5_ids()
         bear_first = _mock_bear_case_with_5_ids()
-        bull_rebuttal = Argument(
-            claims=bull_first.claims,
-            rebuttal="Debt risk manageable given FCF (E5, E8)",
-        )
-        bear_rebuttal = Argument(
-            claims=bear_first.claims,
-            rebuttal="Growth deceleration is structural (E7)",
-        )
+        bull_rebuttal = Rebuttal(rebuttal="Debt risk manageable given FCF (E5, E8)")
+        bear_rebuttal = Rebuttal(rebuttal="Growth deceleration is structural (E7)")
         verdict = _mock_verdict()
 
         queue = [
@@ -749,13 +803,12 @@ class TestFullDebateWorkflow:
             (verdict, None),      # Judge
         ]
 
-        def mock_cs(*args, **kwargs):
-            return queue.pop(0) if queue else (verdict, None)
+        from tests._mocks import typed_queue_mock
+        mock_cs = typed_queue_mock(queue, (verdict, None))
 
         with (
             patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker),
             patch("app.tools.news.feedparser.parse", return_value=mock_feed),
-            patch("app.tools.edgar.requests.get", side_effect=Exception("skipped")),
             patch("app.agents.researcher.fast_client", None),
             patch("app.agents.chart_reader.fast_client", None),
             patch("app.agents.fundamentals.reasoning_client", MagicMock()),
@@ -814,17 +867,17 @@ class TestFullDebateWorkflow:
         brief = _mock_analyst_brief_with_ids()
         bull = _mock_bull_case_with_5_ids()
         bear = _mock_bear_case_with_5_ids()
-        bull_r = Argument(claims=bull.claims, rebuttal="Manageable debt (E5, E8)")
-        bear_r = Argument(claims=bear.claims, rebuttal="Structural deceleration (E7)")
+        bull_r = Rebuttal(rebuttal="Manageable debt (E5, E8)")
+        bear_r = Rebuttal(rebuttal="Structural deceleration (E7)")
         verdict = _mock_verdict()
 
         q = [(fb,None),(nb,None),(sb,None),(brief,None),(bull,None),(bear,None),(bull_r,None),(bear_r,None),(verdict,None)]
-        def mock_cs(*a, **kw): return q.pop(0) if q else (verdict, None)
+        from tests._mocks import typed_queue_mock
+        mock_cs = typed_queue_mock(q, (verdict, None))
 
         with (
             patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker),
             patch("app.tools.news.feedparser.parse", return_value=mock_feed),
-            patch("app.tools.edgar.requests.get", side_effect=Exception("skip")),
             patch("app.agents.researcher.fast_client", None),
             patch("app.agents.chart_reader.fast_client", None),
             patch("app.agents.fundamentals.reasoning_client", MagicMock()),
@@ -854,9 +907,10 @@ class TestFullDebateWorkflow:
             f"Analyst brief from full pipeline has {total_ids} ID citations — expected ≥3"
         )
 
-    def test_full_pipeline_bull_bear_cite_5_ids(self):
-        """After full pipeline runs, bull and bear cases must each cite ≥5 unique IDs."""
+    def test_full_pipeline_debate_claims_pass_citation_validation(self):
+        """Only evidence-grounded bull/bear claims survive to the Judge."""
         from app.graph.workflow import debate_graph
+        from app.verify.fact_check import run_fact_check
 
         mock_ticker, mock_feed = self._make_pipeline_mocks()
 
@@ -866,17 +920,17 @@ class TestFullDebateWorkflow:
         brief = _mock_analyst_brief_with_ids()
         bull = _mock_bull_case_with_5_ids()
         bear = _mock_bear_case_with_5_ids()
-        bull_r = Argument(claims=bull.claims, rebuttal="Manageable debt (E5, E8)")
-        bear_r = Argument(claims=bear.claims, rebuttal="Structural deceleration (E7)")
+        bull_r = Rebuttal(rebuttal="Manageable debt (E5, E8)")
+        bear_r = Rebuttal(rebuttal="Structural deceleration (E7)")
         verdict = _mock_verdict()
 
         q = [(fb,None),(nb,None),(sb,None),(brief,None),(bull,None),(bear,None),(bull_r,None),(bear_r,None),(verdict,None)]
-        def mock_cs(*a, **kw): return q.pop(0) if q else (verdict, None)
+        from tests._mocks import typed_queue_mock
+        mock_cs = typed_queue_mock(q, (verdict, None))
 
         with (
             patch("app.tools.market_data.yf.Ticker", return_value=mock_ticker),
             patch("app.tools.news.feedparser.parse", return_value=mock_feed),
-            patch("app.tools.edgar.requests.get", side_effect=Exception("skip")),
             patch("app.agents.researcher.fast_client", None),
             patch("app.agents.chart_reader.fast_client", None),
             patch("app.agents.fundamentals.reasoning_client", MagicMock()),
@@ -898,17 +952,8 @@ class TestFullDebateWorkflow:
 
         final = GraphState(**result) if isinstance(result, dict) else result
 
-        # Bull case citations
-        bull_ids = _all_ids_in(final.bull_case.claims)
-        assert len(bull_ids) >= 5, (
-            f"Bull case from full pipeline cites {len(bull_ids)} unique IDs — expected ≥5"
-        )
-
-        # Bear case citations
-        bear_ids = _all_ids_in(final.bear_case.claims)
-        assert len(bear_ids) >= 5, (
-            f"Bear case from full pipeline cites {len(bear_ids)} unique IDs — expected ≥5"
-        )
+        assert any(entry.agent == "CitationValidator" for entry in final.trace)
+        assert not run_fact_check(final, include_verdict=False).failures
 
     def test_graph_node_names(self):
         """Compiled graph must include all Phase 2 debate nodes."""
@@ -916,7 +961,7 @@ class TestFullDebateWorkflow:
         nodes = set(debate_graph.nodes)
         for required in [
             "researcher", "analyst", "optimist", "skeptic",
-            "optimist_rebuttal", "skeptic_rebuttal", "judge",
+            "optimist_rebuttal", "skeptic_rebuttal", "citation_validator", "judge",
             "fact_check_gate", "confidence",
         ]:
             assert required in nodes, f"Graph missing required node: {required!r}"

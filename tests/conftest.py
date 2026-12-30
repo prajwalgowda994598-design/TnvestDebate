@@ -19,6 +19,7 @@ Autouse safety fixtures applied to every test function.
 
 from __future__ import annotations
 
+import os
 from unittest.mock import patch
 
 import pytest
@@ -34,7 +35,16 @@ _LLM_ENV_VARS = (
     "OPENROUTER_MODEL_REASONING",
     "NVIDIA_API_KEY",
     "GOOGLE_CLIENT_ID",
+    # SmartAPI must stay off in tests even if a real .env configures it.
+    "SMARTAPI_API_KEY",
+    "SMARTAPI_CLIENT_CODE",
+    "SMARTAPI_PIN",
+    "SMARTAPI_TOTP_SECRET",
 )
+
+# Blank credentials before test modules import clients or load `.env`.
+for _var in _LLM_ENV_VARS:
+    os.environ[_var] = ""
 
 
 @pytest.fixture(autouse=True, scope="function")
@@ -46,6 +56,30 @@ def no_real_env(monkeypatch):
     """
     for var in _LLM_ENV_VARS:
         monkeypatch.setenv(var, "")
+
+
+@pytest.fixture
+def auth_required(monkeypatch):
+    """Make auth-protected route tests independent of the developer's .env."""
+    monkeypatch.setattr("app.api._REQUIRE_AUTH", True)
+
+
+@pytest.fixture
+def auth_disabled(monkeypatch):
+    """Explicitly disable auth for tests that exercise anonymous routes."""
+    monkeypatch.setattr("app.api._REQUIRE_AUTH", False)
+
+
+@pytest.fixture(autouse=True, scope="function")
+def clear_research_cache():
+    """
+    Empty the Researcher's per-ticker evidence cache before and after each test so
+    cached packs from one test (same ticker, different mocks) never leak into another.
+    """
+    from app.agents.researcher import _research_cache
+    _research_cache.clear()
+    yield
+    _research_cache.clear()
 
 
 @pytest.fixture(autouse=True, scope="function")

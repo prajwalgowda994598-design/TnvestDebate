@@ -244,11 +244,36 @@ def _signal_agreement(state: GraphState) -> float | None:
     sent_bull   = sent > 5.0 + NEUTRAL_BAND
     sent_bear   = sent < 5.0 - NEUTRAL_BAND
 
-    if (fund_bull and sent_bull) or (fund_bear and sent_bear):
+    directions: list[str] = []
+    if fund_bull:
+        directions.append("bullish")
+    elif fund_bear:
+        directions.append("bearish")
+
+    if sent_bull:
+        directions.append("bullish")
+    elif sent_bear:
+        directions.append("bearish")
+
+    # Nifty 3M relative performance (alpha): bullish if > +2%, bearish if < -2%, else neutral
+    for ev in state.evidence_pack:
+        desc = (ev.description or "").lower()
+        if "nifty" in desc and "alpha" in desc and isinstance(ev.value_or_text, (int, float)):
+            alpha = float(ev.value_or_text)
+            if alpha > 2.0:
+                directions.append("bullish")
+            elif alpha < -2.0:
+                directions.append("bearish")
+            break
+
+    if not directions:
+        return 0.5
+    unique = set(directions)
+    if len(unique) == 1 and len(directions) >= 2:
         return 1.0
-    if (fund_bull and sent_bear) or (fund_bear and sent_bull):
+    if len(unique) > 1:
         return 0.0
-    return 0.5  # one or both are neutral
+    return 0.5  # only one directional signal, others neutral
 
 
 # ── Public entry point ─────────────────────────────────────────────────────────

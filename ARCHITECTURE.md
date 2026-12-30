@@ -14,6 +14,7 @@
 5. [LLM Client — Rate Limiting and Caching](#5-llm-client--rate-limiting-and-caching)
 6. [SSE Streaming Architecture](#6-sse-streaming-architecture)
 7. [Auth Layer](#7-auth-layer)
+8. [Pipeline Diagram](#8-pipeline-diagram)
 
 ---
 
@@ -53,6 +54,9 @@ class GraphState(BaseModel):
     # ── Control flow
     retry_count:         int   = 0
     fact_check_failures: list[str] = []
+    citation_validation_failures: list[str] = []
+    citation_validation_total: int = 0
+    citation_validation_passed: int = 0
     run_failed:          bool  = False
     run_failure_reasons: list[str] = []
 
@@ -97,17 +101,26 @@ def run_researcher(state: GraphState) -> dict:
 
 ```python
 def _gate_routing(state: GraphState) -> Literal["retry", "confidence"]:
-    has_failures = bool(state.fact_check_failures)
     retries_left = state.retry_count < MAX_RETRIES
-    if has_failures and retries_left:
+    judge_has_failures = any(
+        failure.startswith("Judge ") for failure in state.fact_check_failures
+    )
+    if judge_has_failures and retries_left:
         return "retry"
     return "confidence"
 ```
 
-The retry path loops back to `judge`, not to the full pipeline. The
-evidence pack is never re-fetched on a retry — only the Judge re-runs,
-with the fact-check failures injected into its system prompt as a
-correction hint.
+Before the Judge, `CitationValidator` checks the Optimist and Skeptic claims and
+rebuttals against the evidence pack. Missing citations, unknown IDs, and
+numeric mismatches are removed from the Judge's input. The original check
+counts and failures are retained in state and confidence scoring.
+
+`MAX_RETRIES` is controlled by `FACTCHECK_MAX_RETRIES` (default `0`).
+The final gate checks Judge output and combines those checks with the retained
+pre-Judge results. The retry path loops back to `judge`, not to the full
+pipeline. Only Judge failures are eligible because rerunning the Judge cannot
+repair an Optimist or Skeptic citation. The evidence pack is not re-fetched;
+only relevant Judge failures are added to its correction prompt.
 
 ---
 
@@ -178,18 +191,25 @@ filing      ← SEC EDGAR full-text search
 
 ---
 
-## 3. Fact-Check Gate Logic
+## 3. Citation Validation and Fact-Check Gate
 
 File: [`app/verify/fact_check.py`](app/verify/fact_check.py)
 
-### What is checked
+### Pre-Judge citation validation
 
-1. **ID existence** — every `En` token found in the output must have a
-   matching `Evidence.id` in the evidence pack.
+The `CitationValidator` node runs after both rebuttals and before the Judge.
+It requires at least one evidence citation on each claim/rebuttal, then checks
+that every cited `En` exists in the evidence pack and that quoted numeric
+values match within `NUMERIC_TOLERANCE = 2 %`. Items with failures are excluded
+from the cases passed to the Judge. Counts and failure details remain in
+`GraphState` and are included in confidence scoring.
 
-2. **Numeric match** — for every numeric token in the same sentence as an
-   evidence ID, check if it matches `Evidence.value_or_text` within
-   `NUMERIC_TOLERANCE = 2 %`.
+### Final Judge check
+
+The final `FactCheckGate` checks Judge output. It combines those results with
+the pre-Judge validation counts without re-counting retained debate claims.
+Only Judge-owned failures can route to a retry; retries cannot repair claims
+that came from Optimist or Skeptic.
 
 ### Regex patterns
 
@@ -201,9 +221,7 @@ _NUM_RE = re.compile(r"[-+]?\d+(?:\.\d+)?%?") # -3.5%, 94.9, 0.72
 ### Algorithm
 
 ```
-for each agent output field (bull_case.claims, bear_case.claims,
-                              judge.bull_points, judge.bear_points,
-                              judge.key_risks, analyst_brief.positives, ...):
+for each debate claim/rebuttal before Judge, then each Judge point:
     for each string item:
         ids = _ID_RE.findall(item)
         nums = _NUM_RE.findall(item)
@@ -212,11 +230,10 @@ for each agent output field (bull_case.claims, bear_case.claims,
                 failures.append(f"...cited E{id} which does not exist")
             else:
                 ev = evidence_pack_index[id]
-                if isinstance(ev.value_or_text, (int, float)):
-                    for num in nums:
-                        n = parse_num(num)   # strip %, normalise
-                        if not within_tolerance(n, ev.value_or_text, 2%):
-                            failures.append(f"...quoted {n} near E{id} but E{id}={ev.value_or_text}")
+                if isinstance(ev.value_or_text, (int, float)) and nums:
+                    if not any(within_tolerance(parse_num(num), ev.value_or_text, 2%)
+                               for num in nums):
+                        failures.append(f"...no quoted number matches E{id}")
 ```
 
 ### Tolerance calculation
@@ -228,10 +245,8 @@ def within_tolerance(quoted: float, actual: float, tol: float) -> bool:
     return abs((quoted - actual) / actual) <= tol
 ```
 
-Percentage values stored as fractions (e.g. `0.124` for 12.4%) are matched
-against quoted percentages (e.g. `12.4`) by normalising: if `actual < 1`
-and `quoted > 1`, we divide `quoted` by 100 before comparing. This handles
-the common LLM mistake of quoting `12.4%` when the evidence stores `0.124`.
+The Researcher normalizes percentage fundamentals into the same percentage
+scale shown to agents. The checker strips a trailing `%` before comparing.
 
 ### pass_rate
 
@@ -250,7 +265,7 @@ The confidence scorer treats `None` as "not applicable" rather than penalising.
 
 ### Retry injection
 
-When the gate fails and `retry_count < MAX_RETRIES`, the
+When the gate finds Judge-owned failures and `retry_count < MAX_RETRIES`, the
 `RetryCoordinator` node stores `state.fact_check_failures` (the list of
 failure strings) and passes them to the Judge on the next invocation:
 
@@ -524,21 +539,80 @@ If `GOOGLE_CLIENT_ID` is not set, the `/auth/google` endpoint returns 503.
 
 ### Traces persistence
 
-Completed runs are saved to a `traces` table in `users.db`:
+Completed runs are saved to a `traces` table in `users.db`
+(created by `init_db()` in `app/auth.py` with `CREATE TABLE IF NOT EXISTS`):
 
 ```sql
-CREATE TABLE traces (
-    run_id   TEXT PRIMARY KEY,
-    email    TEXT NOT NULL,
-    ticker   TEXT NOT NULL,
-    created  TEXT DEFAULT (datetime('now')),
-    state    TEXT NOT NULL   -- JSON-serialised GraphState
+CREATE TABLE IF NOT EXISTS traces (
+    id         TEXT    PRIMARY KEY,   -- run_id (UUID)
+    user_id    INTEGER,               -- FK → users.id, NULL for anon
+    ticker     TEXT    NOT NULL,
+    verdict    TEXT,                  -- BUY / HOLD / AVOID
+    state_json TEXT    NOT NULL,      -- full GraphState as JSON
+    created_at TEXT    NOT NULL       -- ISO-8601 UTC
 );
 ```
 
-`GET /trace/{run_id}` loads from SQLite and validates that `email` matches
-the authenticated user (no cross-user access).
+`user_id` is nullable so anonymous runs (`REQUIRE_AUTH=false`) are still saved.
+`save_trace()` uses `INSERT OR REPLACE`, so saving the same `run_id` twice
+overwrites the earlier row.
+
+- `GET /traces` returns summary rows (`id`, `ticker`, `verdict`, `created_at`)
+  for the authenticated user, newest first.
+- `GET /trace/{run_id}` returns the full `GraphState` JSON only if the row's
+  `user_id` matches the authenticated user's `id`. A missing row and another
+  user's row both return **404**, so `run_id`s cannot be enumerated. A run that
+  is still in progress returns **202**. Live runs are served from the in-memory
+  store first; finished runs fall back to the `traces` table.
+- Both endpoints always require a valid JWT, even when `REQUIRE_AUTH=false`.
+  That flag only affects `/analyze`.
 
 ---
+
+## 8. Pipeline Diagram
+
+The compiled graph from `build_graph()` in `app/graph/workflow.py`: 12 nodes.
+The `specialists` node is a single LangGraph node that runs four agents
+concurrently in a thread pool and merges their results in a fixed order
+(see the `run_specialists` docstring for why a wrapper is used instead of
+fan-out edges).
+
+```mermaid
+flowchart TD
+    R[researcher] --> S
+
+    subgraph S [specialists node: 4 agents run concurrently]
+        direction LR
+        F[FundamentalsAnalyst]
+        N[NewsAnalyst]
+        SE[SentimentAnalyst]
+        CR[ChartReader]
+    end
+
+    S --> A[analyst<br/>merges the four briefs]
+    A --> O[optimist] --> SK[skeptic]
+    SK --> OR[optimist_rebuttal] --> SR[skeptic_rebuttal]
+    SR --> CV[citation_validator<br/>drops ungrounded claims]
+    CV --> J[judge]
+    J --> G{fact_check_gate}
+    G -- "Judge citation failures<br/>and retries left" --> RT[retry]
+    RT --> J
+    G -- otherwise --> C[confidence]
+    C --> E([END])
+```
+
+Notes:
+
+- The retry loop returns to `judge` only. With the default
+  `FACTCHECK_MAX_RETRIES=0` the `retry` edge is never taken.
+- If the Judge produced no verdict (for example the LLM was unreachable), the
+  gate skips the retry and `confidence` marks the run as failed.
+- A failed specialist is recorded in `trace` and `fetch_errors` but does not
+  stop the pipeline; `analyst` works with whatever briefs are available.
+- `build_simple_graph()` is a reduced variant without the citation validator,
+  fact-check gate, retry and confidence nodes (`judge → END`).
+
+---
+
 
 *See [README.md](README.md) for the high-level overview and quick start.*

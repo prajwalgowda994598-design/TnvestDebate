@@ -237,29 +237,86 @@ def current_user(
 # ── Schemas ────────────────────────────────────────────────────────────────────
 
 class RegisterIn(BaseModel):
+    """Request body for POST /auth/register."""
+
     email: str   # validated as email by the HTML form; kept as str to avoid email-validator dep
     name: str
     password: str
 
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {"email": "alice@example.com", "name": "Alice", "password": "s3cr3t!!"}
+            ]
+        }
+    }
+
+
 class LoginIn(BaseModel):
+    """Request body for POST /auth/login."""
+
     email: str
     password: str
 
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {"email": "alice@example.com", "password": "s3cr3t!!"}
+            ]
+        }
+    }
+
+
 class GoogleIn(BaseModel):
+    """Request body for POST /auth/google."""
+
     id_token: str   # GIS credential returned by google.accounts.id.initialize callback
 
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {"id_token": "<Google Identity Services credential string>"}
+            ]
+        }
+    }
+
+
 class AuthOut(BaseModel):
+    """JWT response returned by all /auth/* sign-in endpoints."""
+
     access_token: str
     token_type: str = "bearer"
     name: str
     email: str
 
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+                    "token_type": "bearer",
+                    "name": "Alice",
+                    "email": "alice@example.com",
+                }
+            ]
+        }
+    }
+
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
-@router.post("/register", response_model=AuthOut, status_code=201)
+@router.post(
+    "/register",
+    response_model=AuthOut,
+    status_code=201,
+    summary="Register a new account",
+    description=(
+        "Create a new email/password account and return a signed JWT. "
+        "Password must be at least 8 characters. Returns 409 if the email is already registered."
+    ),
+    tags=["auth"],
+)
 def register(body: RegisterIn) -> AuthOut:
-    """Create a new email/password account."""
     if len(body.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
     if _get_user_by_email(body.email):
@@ -269,9 +326,14 @@ def register(body: RegisterIn) -> AuthOut:
     return AuthOut(access_token=token, name=body.name, email=body.email)
 
 
-@router.post("/login", response_model=AuthOut)
+@router.post(
+    "/login",
+    response_model=AuthOut,
+    summary="Sign in with email and password",
+    description="Verify credentials and return a signed JWT. Returns 401 on invalid email or password.",
+    tags=["auth"],
+)
 def login(body: LoginIn) -> AuthOut:
-    """Sign in with email and password."""
     user = _get_user_by_email(body.email)
     if not user or not user["pw_hash"] or not _verify_password(body.password, user["pw_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -279,14 +341,18 @@ def login(body: LoginIn) -> AuthOut:
     return AuthOut(access_token=token, name=user["name"], email=user["email"])
 
 
-@router.post("/google", response_model=AuthOut)
+@router.post(
+    "/google",
+    response_model=AuthOut,
+    summary="Sign in with Google",
+    description=(
+        "Verify a Google Identity Services `id_token` and issue our own JWT. "
+        "Requires `GOOGLE_CLIENT_ID` to be set in `.env`; returns 501 otherwise. "
+        "Creates a new user account automatically on first sign-in."
+    ),
+    tags=["auth"],
+)
 def google_sso(body: GoogleIn) -> AuthOut:
-    """
-    Verify a Google Identity Services id_token and return our own JWT.
-
-    TODO: Set GOOGLE_CLIENT_ID in .env to enable this endpoint.
-          See module docstring for setup instructions.
-    """
     if not GOOGLE_CLIENT_ID:
         raise HTTPException(
             status_code=501,
@@ -325,17 +391,25 @@ def google_sso(body: GoogleIn) -> AuthOut:
     return AuthOut(access_token=token, name=name, email=email)
 
 
-@router.get("/me")
+@router.get(
+    "/me",
+    summary="Get current user profile",
+    description="Return `{id, email, name}` for the authenticated user. Requires a valid Bearer JWT.",
+    tags=["auth"],
+)
 def me(user: dict = Depends(current_user)) -> dict:
-    """Return the currently authenticated user's profile."""
     return {"id": user["id"], "email": user["sub"], "name": user["name"]}
 
 
-@router.get("/config")
+@router.get(
+    "/config",
+    summary="Public auth configuration",
+    description=(
+        "Return public auth config consumed by the SPA. "
+        "Currently exposes `google_client_id` (empty string when Google SSO is not configured). "
+        "No authentication required."
+    ),
+    tags=["auth"],
+)
 def auth_config() -> dict:
-    """
-    Return public auth configuration for the frontend.
-    Exposes GOOGLE_CLIENT_ID (if set) so the SPA can initialise Google Identity
-    Services without embedding any secret — the OAuth Client ID is public by design.
-    """
     return {"google_client_id": GOOGLE_CLIENT_ID or ""}

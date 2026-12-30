@@ -63,7 +63,12 @@ from app.auth import (
 from app.graph.state import GraphState
 from app.graph.workflow import debate_graph
 from app.tools.market import get_market_today
-from app.tools.market_data import normalize_ticker, validate_ticker
+from app.tools.market_data import fetch_fundamentals, normalize_ticker, validate_ticker
+from app.tools.chart_data import fetch_chart_history
+from app.tools.risk_analyzer import compute_risk_metrics
+from app.verify.source_audit import audit_evidence
+from app.debate_replay import build_replay
+from app.project_chatbot import get_chatbot
 from app.tools.listings import get_listings, get_investors
 import app.scheduler as _scheduler_mod
 
@@ -133,13 +138,41 @@ _executor = ThreadPoolExecutor(max_workers=4)
 # ── Schemas ────────────────────────────────────────────────────────────────────
 
 class AnalyzeRequest(BaseModel):
-    ticker: str
+    """Request body for POST /analyze."""
+
+    ticker: str = "HDFCBANK"
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {"ticker": "HDFCBANK"},
+                {"ticker": "TCS"},
+                {"ticker": "INFY"},
+            ]
+        }
+    }
+
 
 class AnalyzeResponse(BaseModel):
+    """Immediate response from POST /analyze.  Connect to /stream/{run_id} for live events."""
+
     run_id: str
     ticker: str
     user: Optional[str] = None   # email of the requesting user, if authenticated
     message: str
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "run_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                    "ticker": "HDFCBANK",
+                    "user": "alice@example.com",
+                    "message": "Debate started. Connect to /stream/{run_id} for live updates.",
+                }
+            ]
+        }
+    }
 
 
 # ── SSE helpers ────────────────────────────────────────────────────────────────
@@ -148,6 +181,10 @@ def _sse(event: str, data: dict | list | str) -> str:
     """Format a single SSE message."""
     payload = json.dumps(data) if not isinstance(data, str) else data
     return f"event: {event}\ndata: {payload}\n\n"
+
+
+def _is_done_event(message: str) -> bool:
+    return message.startswith("event: done\n")
 
 
 def _enqueue(loop: asyncio.AbstractEventLoop, run_id: str, event: str, data) -> None:
@@ -358,16 +395,23 @@ def _analyze_user(
     return _decode_token(creds.credentials)
 
 
-@app.post("/analyze", response_model=AnalyzeResponse)
+@app.post(
+    "/analyze",
+    response_model=AnalyzeResponse,
+    summary="Start a debate run",
+    description=(
+        "Validate the ticker on NSE/BSE, then launch a multi-agent debate workflow "
+        "in the background. Returns a `run_id` immediately — connect to "
+        "`GET /stream/{run_id}` to receive live SSE events as each agent finishes.\n\n"
+        "Requires a Bearer JWT by default. Set `REQUIRE_AUTH=false` in `.env` to allow "
+        "anonymous calls during local development."
+    ),
+    tags=["debate"],
+)
 async def analyze(
     req: AnalyzeRequest,
     user: Optional[dict] = Depends(_analyze_user),
 ) -> AnalyzeResponse:
-    """
-    Start a debate run for the given ticker.
-    Returns immediately with the run_id; stream events via GET /stream/{run_id}.
-    Requires auth by default; set REQUIRE_AUTH=false in .env to allow anonymous runs.
-    """
     try:
         ticker = normalize_ticker(req.ticker)
     except ValueError as exc:
@@ -424,28 +468,36 @@ async def analyze(
     )
 
 
-@app.get("/traces")
+@app.get(
+    "/traces",
+    summary="List past runs",
+    description=(
+        "Return a summary list of the authenticated user's past debate runs, newest first. "
+        "Each item contains `id`, `ticker`, `verdict`, and `created_at`. "
+        "Always requires a valid Bearer JWT."
+    ),
+    tags=["traces"],
+)
 async def list_traces(user: dict = Depends(current_user)) -> list[dict]:
-    """
-    Return a summary list of the current user's past runs, newest first.
-    Each item: {id, ticker, verdict, created_at}.
-    Always requires authentication — there is no anonymous trace history.
-    """
     return get_traces(user["id"])
 
 
-@app.get("/trace/{run_id}")
+@app.get(
+    "/trace/{run_id}",
+    summary="Get full run state",
+    description=(
+        "Return the complete `GraphState` JSON for a finished debate run.\n\n"
+        "- **202** — run is still in progress.\n"
+        "- **404** — run not found, or belongs to a different user (intentionally "
+        "indistinguishable to prevent `run_id` enumeration).\n\n"
+        "Always requires a valid Bearer JWT."
+    ),
+    tags=["traces"],
+)
 async def get_trace(
     run_id: str,
     user: dict = Depends(current_user),
 ) -> dict:
-    """
-    Return the full stored state for a completed run.
-
-    Security: returns 404 (not 403) for runs that belong to other users so that
-    run_id enumeration does not reveal whether a run exists.
-    Returns 202 if the run is still in progress (in-memory, not yet persisted).
-    """
     # Check the in-memory store first (run still live in this session)
     with _run_lock:
         in_memory = _runs.get(run_id, "ABSENT")
@@ -468,18 +520,32 @@ async def get_trace(
     return in_memory.model_dump()
 
 
-@app.get("/stream/{run_id}")
+@app.get(
+    "/stream/{run_id}",
+    summary="SSE stream for a debate run",
+    description=(
+        "Open a **Server-Sent Events** stream that delivers live updates as each "
+        "LangGraph agent finishes.\n\n"
+        "**No auth required** — the `run_id` UUID is itself the secret.\n\n"
+        "Event types emitted (in order):\n"
+        "| Event | Description |\n"
+        "|-------|-------------|\n"
+        "| `trace_entry` | One agent step completed |\n"
+        "| `evidence` | New evidence items collected |\n"
+        "| `debate_update` | Bull/bear/analyst structured output |\n"
+        "| `verdict` | Final BUY / HOLD / AVOID decision |\n"
+        "| `confidence` | Confidence score breakdown |\n"
+        "| `partial_debate` | Some agents failed but a verdict exists |\n"
+        "| `run_failed` | All agents failed; no reliable verdict |\n"
+        "| `error` | Non-fatal data-fetch warnings |\n"
+        "| `done` | Stream is complete |\n\n"
+        "If you connect *after* the debate has finished the server replays the full "
+        "final state as a burst before emitting `done`."
+    ),
+    tags=["debate"],
+    response_class=StreamingResponse,
+)
 async def stream(run_id: str) -> StreamingResponse:
-    """
-    SSE stream for a debate run.
-    No auth required — the run_id is already a secret (UUID).
-
-    Two paths:
-    - Run still in progress: stream live events from the asyncio.Queue.
-    - Run already complete (queue evicted): replay the full final state as a
-      compressed burst of SSE events, then emit 'done'.  This handles the case
-      where a client connects after the debate has already finished.
-    """
     with _run_lock:
         final_state = _runs.get(run_id, "ABSENT")
 
@@ -517,7 +583,7 @@ async def stream(run_id: str) -> StreamingResponse:
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=120.0)
                     yield msg
-                    if '"done"' in msg:
+                    if _is_done_event(msg):
                         break
                 except asyncio.TimeoutError:
                     yield ": keep-alive\n\n"
@@ -535,7 +601,7 @@ async def stream(run_id: str) -> StreamingResponse:
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=120.0)
                     yield msg
-                    if '"done"' in msg:
+                    if _is_done_event(msg):
                         break
                 except asyncio.TimeoutError:
                     yield ": keep-alive\n\n"
@@ -601,7 +667,7 @@ async def stream(run_id: str) -> StreamingResponse:
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=120.0)
                     yield msg
-                    if '"done"' in msg:
+                    if _is_done_event(msg):
                         break
                 except asyncio.TimeoutError:
                     yield ": keep-alive\n\n"
@@ -650,20 +716,24 @@ def _load_state(run_id: str, user: dict) -> GraphState:
     return in_memory
 
 
-@app.get("/verdict/{run_id}")
+@app.get(
+    "/verdict/{run_id}",
+    summary="Get verdict and debate summary",
+    description=(
+        "Return a lightweight slice of the completed run containing the verdict, "
+        "confidence breakdown, and key bull/bear points.\n\n"
+        "Response fields: `run_id`, `ticker`, `verdict` (`BUY` / `HOLD` / `AVOID` / `null`), "
+        "`confidence_breakdown`, `bull_points`, `bear_points`, `key_risks`, "
+        "`run_failed`, `run_failure_reasons`.\n\n"
+        "- **202** — run still in progress.\n"
+        "- **404** — not found or belongs to another user."
+    ),
+    tags=["traces"],
+)
 async def get_verdict(
     run_id: str,
     user: dict = Depends(current_user),
 ) -> dict:
-    """
-    Return the verdict, confidence breakdown, and debate summary for a completed run.
-
-    Response fields:
-      run_id, ticker, verdict (BUY/HOLD/AVOID or null), confidence_breakdown,
-      bull_points, bear_points, key_risks, run_failed, run_failure_reasons.
-    Returns 202 if the run is still in progress.
-    Returns 404 if the run is not found or belongs to another user.
-    """
     state = _load_state(run_id, user)
 
     if state.verdict is None:
@@ -709,18 +779,22 @@ async def get_verdict(
     }
 
 
-@app.get("/evidence/{run_id}")
+@app.get(
+    "/evidence/{run_id}",
+    summary="Get evidence pack",
+    description=(
+        "Return every evidence item collected during the debate: news articles, "
+        "filings, analyst reports, and financial metrics.\n\n"
+        "Response: `{run_id, ticker, evidence: […], fetch_errors: […]}`\n\n"
+        "- **202** — run still in progress.\n"
+        "- **404** — not found or belongs to another user."
+    ),
+    tags=["traces"],
+)
 async def get_evidence(
     run_id: str,
     user: dict = Depends(current_user),
 ) -> dict:
-    """
-    Return the full evidence pack for a completed run.
-
-    Response: {run_id, ticker, evidence: [E1, E2, …], fetch_errors: […]}
-    Returns 202 if the run is still in progress.
-    Returns 404 if the run is not found or belongs to another user.
-    """
     state = _load_state(run_id, user)
 
     return {
@@ -731,39 +805,220 @@ async def get_evidence(
     }
 
 
-@app.get("/market/today")
+@app.get(
+    "/verification/{run_id}",
+    summary="Audit sources and freshness of a run's evidence",
+    description=(
+        "Group the run's evidence by source, bucket each item by age "
+        "(recent / aging / stale; fundamentals are `as_of_unknown` because they are "
+        "stamped with the fetch date) and list factual notes.\n\n"
+        "- **202** — run still in progress.\n"
+        "- **404** — not found or belongs to another user."
+    ),
+    tags=["traces"],
+)
+async def get_verification(
+    run_id: str,
+    user: dict = Depends(current_user),
+) -> dict:
+    state = _load_state(run_id, user)
+    return {"run_id": run_id, "ticker": state.ticker, **audit_evidence(state.evidence_pack)}
+
+
+@app.get(
+    "/api/debate/{run_id}",
+    summary="Debate replay for a finished run",
+    description=(
+        "Return the stored debate as two rounds (opening claims, then rebuttals) plus the "
+        "Judge's verdict and reasoning, with every cited evidence ID checked against the "
+        "run's evidence pack. A replay of saved output, not a live feed.\n\n"
+        "- **202** — run still in progress.\n"
+        "- **404** — not found or belongs to another user."
+    ),
+    tags=["traces"],
+)
+async def get_debate_replay(
+    run_id: str,
+    user: dict = Depends(current_user),
+) -> dict:
+    return build_replay(_load_state(run_id, user))
+
+
+@app.get(
+    "/api/chart/{ticker}",
+    summary="OHLCV chart history",
+    description=(
+        "Return Open/High/Low/Close/Volume (OHLCV) price history for an Indian "
+        "NSE/BSE ticker using yfinance.\n\n"
+        "**Query parameters**\n"
+        "- `range` — lookback window: `1W`, `1M`, `3M` (default), `6M`, `1Y`, `3Y`, `5Y`\n"
+        "- `interval` — bar size: `1d` (default), `1wk`, `1mo`\n\n"
+        "Data is cached in-process for a short period. Never uses synthetic/sample prices."
+    ),
+    tags=["market"],
+)
+async def chart_history(
+    ticker: str,
+    range: str = "3M",
+    interval: str = "1d",
+    user: dict = Depends(current_user),
+) -> dict:
+    try:
+        normalized = normalize_ticker(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    try:
+        result = await asyncio.to_thread(
+            fetch_chart_history,
+            normalized,
+            range,
+            interval,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return result
+
+
+@app.get(
+    "/api/risk/{ticker}",
+    summary="Risk metrics",
+    description=(
+        "Volatility, drawdown, Sharpe, Sortino, 95% VaR and a leverage/liquidity "
+        "health score from 1 year of daily closes plus yfinance fundamentals. "
+        "Educational heuristics, not advice."
+    ),
+    tags=["market"],
+)
+async def risk_analysis(
+    ticker: str,
+    user: dict = Depends(current_user),
+) -> dict:
+    try:
+        normalized = normalize_ticker(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    try:
+        chart = await asyncio.to_thread(fetch_chart_history, normalized, "1Y", "1d")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+    fundamentals, _errors = await asyncio.to_thread(fetch_fundamentals, normalized)
+    try:
+        metrics = compute_risk_metrics([bar["close"] for bar in chart["data"]], fundamentals)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ticker": normalized, **metrics}
+
+
+@app.get(
+    "/market/today",
+    summary="Today's market snapshot",
+    description=(
+        "Return current price/change data for the 20-ticker watchlist. "
+        "Attempts a live yfinance fetch; on failure falls back to the last saved "
+        "snapshot and sets `stale: true` in the response. "
+        "No authentication required — market data is public."
+    ),
+    tags=["market"],
+)
 async def market_today() -> dict:
-    """
-    Return today's market data for the 20-ticker watchlist.
-    Tries a live yfinance fetch; falls back to the last saved snapshot
-    with {"stale": true} if the live fetch fails.
-    No auth required — market data is public.
-    """
     return get_market_today()
 
 
-@app.get("/market/listings")
+@app.get(
+    "/market/listings",
+    summary="New market listings",
+    description=(
+        "Return new NSE/BSE listings from `data/listings.json`. "
+        "This file is hand-maintained — see the file header for update instructions. "
+        "No authentication required."
+    ),
+    tags=["market"],
+)
 async def market_listings() -> dict:
-    """
-    Return new listings from data/listings.json.
-    Hand-maintained file — see data/listings.json for instructions.
-    No auth required.
-    """
     return get_listings()
 
 
-@app.get("/investors")
+@app.get(
+    "/investors",
+    summary="Top investor holdings",
+    description=(
+        "Return curated top-investor portfolio data from `data/investors.json`. "
+        "Hand-maintained file. No authentication required."
+    ),
+    tags=["market"],
+)
 async def investors() -> dict:
-    """
-    Return top investor holdings from data/investors.json.
-    Hand-maintained file — see data/investors.json for instructions.
-    No auth required.
-    """
     return get_investors()
 
 
-@app.get("/health")
+class ChatRequest(BaseModel):
+    """Request body for POST /api/chat."""
+
+    question: str = ""
+    clear_history: bool = False
+
+
+@app.post(
+    "/api/chat",
+    summary="Ask the project chatbot",
+    description=(
+        "Answer a question about the InvestDebate codebase using retrieval over "
+        "the project's source and docs. Conversation history is kept per user. "
+        "Send `clear_history: true` to reset it."
+    ),
+    tags=["chat"],
+)
+async def chat(req: ChatRequest, user: dict = Depends(current_user)) -> dict:
+    chatbot = get_chatbot()
+    if req.clear_history:
+        chatbot.clear_history(user["id"])
+        if not req.question.strip():
+            return {"cleared": True}
+    question = req.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+    # answer() indexes on first use and makes a blocking LLM call.
+    result = await asyncio.to_thread(chatbot.answer, question, user["id"])
+    return {**result, "conversation_id": f"conv_{user['id']}"}
+
+
+@app.get(
+    "/api/chat/history",
+    summary="Project chatbot conversation history",
+    tags=["chat"],
+)
+async def chat_history(user: dict = Depends(current_user)) -> dict:
+    return {
+        "messages": [
+            {
+                "role": m.role,
+                "content": m.content,
+                "timestamp": m.timestamp.isoformat() if m.timestamp else None,
+            }
+            for m in get_chatbot().get_history(user["id"])
+        ],
+    }
+
+
+@app.get(
+    "/health",
+    summary="Health check",
+    description="Returns `{status: ok}` when the server is running. No authentication required.",
+    tags=["system"],
+)
 async def health() -> dict:
+    """Liveness probe."""
     return {"status": "ok", "disclaimer": "Educational software only. Not financial advice."}
 
 

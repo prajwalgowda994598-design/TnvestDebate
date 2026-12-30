@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Project Chatbot — InvestDebate</title>
+<link rel="icon" href="investdebate-favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/chatbot.css">
+</head>
+<body>
+<div class="chatbot-container">
+  <div class="chatbot-header">
+    <div>
+      <h1>Project Chatbot</h1>
+      <p>Ask anything about the InvestDebate codebase</p>
+    </div>
+    <div class="header-actions">
+      <a href="dashboard.html" class="header-link">Dashboard</a>
+      <button id="clear-btn" class="clear-btn" type="button">Clear history</button>
+    </div>
+  </div>
+  <div class="chatbot-messages" id="messages-container">
+    <div class="message assistant-message" id="welcome">
+      <div class="message-content">
+        <p>Hi! I can answer questions about this project, for example:</p>
+        <ul>
+          <li>How does the debate system work?</li>
+          <li>What does the fact-check gate do?</li>
+          <li>Which API endpoints exist?</li>
+          <li>How do I run the tests?</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="chatbot-input-area">
+    <div class="input-wrapper">
+      <input type="text" id="question-input" class="question-input"
+             placeholder="Ask about the project..." autocomplete="off">
+      <button id="send-btn" class="send-btn" type="button">Send</button>
+    </div>
+    <div class="sources-hint">Answers are generated from the project's source and docs. Educational software only.</div>
+  </div>
+</div>
+<script src="js/chatbot.js"></script>
+</body>
+</html>

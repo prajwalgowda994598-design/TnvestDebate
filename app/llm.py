@@ -252,14 +252,18 @@ def _call_once(
     messages: list[dict],
     temperature: float,
     json_format: bool = True,
+    json_schema: Optional[dict] = None,
+    max_tokens: int = 2048,
 ) -> str:
     """
     Make a single chat-completion call, respecting the token bucket and
     concurrency cap.  Retries up to MAX_BACKOFF_RETRIES times on HTTP 429.
     Returns the raw content string.  Raises on all other errors.
 
-    json_format=False omits response_format={"type": "json_object"} for
-    fallback models that do not support structured outputs.
+    When available, `json_schema` constrains the response to the Pydantic
+    model's schema. Providers that reject JSON Schema fall back to JSON mode.
+    json_format=False omits response_format for fallback models that do not
+    support structured outputs.
     """
     for backoff_attempt in range(MAX_BACKOFF_RETRIES + 1):
         _rate_limiter.acquire()
@@ -269,11 +273,31 @@ def _call_once(
                     model=model,
                     messages=messages,
                     temperature=temperature,
-                    max_tokens=2048,
+                    max_tokens=max_tokens,
                 )
                 if json_format:
+                    if json_schema is None:
+                        kwargs["response_format"] = {"type": "json_object"}
+                    else:
+                        kwargs["response_format"] = {
+                            "type": "json_schema",
+                            "json_schema": {
+                                "name": "structured_response",
+                                "schema": json_schema,
+                            },
+                        }
+                try:
+                    resp = client.chat.completions.create(**kwargs)
+                except Exception as exc:
+                    if json_schema is None or not _unsupported_json_mode(exc):
+                        raise
+                    log.warning(
+                        "Provider does not support JSON Schema response format; "
+                        "retrying %s with JSON mode",
+                        model,
+                    )
                     kwargs["response_format"] = {"type": "json_object"}
-                resp = client.chat.completions.create(**kwargs)
+                    resp = client.chat.completions.create(**kwargs)
                 # Guard against malformed/empty responses
                 if not resp or not getattr(resp, "choices", None):
                     raise LLMEmptyResponseError("LLM response missing 'choices'")
@@ -340,7 +364,8 @@ def call_structured(
     - Falls back to FALLBACK_MODEL env var if all retries fail.
     """
     step = step_name or response_model.__name__
-    schema_str = json.dumps(response_model.model_json_schema(), indent=2)
+    response_schema = response_model.model_json_schema()
+    schema_str = json.dumps(response_schema, indent=2)
     last_error: str = "unknown error"
     attempt = 0
 
@@ -364,6 +389,12 @@ def call_structured(
                 {"role": "system", "content": system_prompt},
                 {"role": "user",   "content": full_user},
             ]
+            prompt_text = "\n".join(message["content"] for message in messages)
+            print(
+                f"[profile] LLM prompt size: step={step} model={model} "
+                f"attempt={attempt + 1} chars={len(prompt_text)} "
+                f"words_approx={len(prompt_text.split())}"
+            )
 
             # Check cache (only on first attempt; retries skip cache to get fresh output)
             if attempt == 0:
@@ -381,7 +412,9 @@ def call_structured(
                 ck = None
 
             t0 = time.perf_counter()
-            raw  = _call_once(client, model, messages, temperature)
+            raw  = _call_once(
+                client, model, messages, temperature, json_schema=response_schema
+            )
             data = json.loads(_extract_json(raw), strict=False)
             result = response_model.model_validate(data)
             elapsed = time.perf_counter() - t0
@@ -444,11 +477,23 @@ def call_structured(
                     f"Respond with ONLY valid JSON matching this schema:\n{schema_str}"
                 )},
             ]
+            prompt_text = "\n".join(message["content"] for message in messages)
+            print(
+                f"[profile] LLM prompt size: step={step} model={FALLBACK_MODEL} "
+                f"attempt=fallback chars={len(prompt_text)} "
+                f"words_approx={len(prompt_text.split())}"
+            )
 
             def _fallback_once() -> str:
                 """One fallback attempt: JSON mode → no JSON mode → one empty-retry."""
                 try:
-                    return _call_once(client, FALLBACK_MODEL, messages, temperature)
+                    return _call_once(
+                        client,
+                        FALLBACK_MODEL,
+                        messages,
+                        temperature,
+                        json_schema=response_schema,
+                    )
                 except Exception as exc:
                     if not _unsupported_json_mode(exc):
                         raise
